@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprachweg Lernen – منصة طلبة Sprachweg</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="منصة التمارين الخاصة بطلبة Sprachweg.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<script>try{if(localStorage.getItem('sw-mode')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="sw-logo" viewBox="0 0 100 100">
+    <path d="M22 94 V74.6 A36 36 0 1 1 78 74.6 V94" fill="none" stroke="currentColor" stroke-width="6"/>
+    <path d="M29 94 V70.5 A28 28 0 1 1 71 70.5 V94" fill="none" stroke="#DD0000" stroke-width="6"/>
+    <path d="M36 94 V66.3 A20 20 0 1 1 64 66.3 V94" fill="none" stroke="#FFCE00" stroke-width="6"/>
+    <circle cx="50" cy="48" r="5" fill="#DD0000"/>
+    <path d="M45 94 L48.6 62 M55 94 L51.4 62" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    <path d="M10 97 H90" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header>
+  <div class="wrap">
+    <a class="logo" href="#kurs" aria-label="Sprachweg Lernen">
+      <svg aria-hidden="true"><use href="#sw-logo"/></svg>
+      <b>Sprach<span>weg</span></b><i>Lernen</i>
+    </a>
+    <div class="right">
+      <button class="mode" id="mode" type="button" aria-label="الوضع الداكن" aria-pressed="false" title="الوضع الداكن / الفاتح">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <div class="user hidden" id="userBox">
+        <span id="userName"></span>
+        <span class="avatar" aria-hidden="true" id="avatar"></span>
+        <button class="btn btn-line btn-sm" id="logout" type="button">خروج</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div id="v-loading" class="loading">جارٍ التحميل…</div>
+
+<!-- 1) تسجيل الدخول -->
+<section id="v-login" class="login hidden">
+  <div class="login-art">
+    <div class="flag" aria-hidden="true"><span style="background:#fff"></span><span style="background:#DD0000"></span><span style="background:#FFCE00"></span></div>
+    <h1>طريقك إلى ألمانيا<br><em>يبدأ من هنا.</em></h1>
+    <p>منصة التمارين الخاصة بطلبة Sprachweg: الواجبات، والتصحيح التلقائي، ونتائجك أسبوعًا بعد أسبوع.</p>
+    <svg class="arches" viewBox="0 0 100 100" aria-hidden="true" style="color:#fff"><use href="#sw-logo"/></svg>
+  </div>
+  <div class="login-box">
+    <form class="login-card" id="loginForm" novalidate>
+      <h2 id="loginTitle">تسجيل الدخول</h2>
+      <p class="small" id="loginHint">ادخل بالبريد والرمز اللذين أرسلناهما لك.</p>
+      <div class="field">
+        <label for="email">البريد الإلكتروني</label>
+        <input id="email" type="email" autocomplete="username" inputmode="email" required>
+      </div>
+      <div class="field" id="pwField">
+        <label for="pw">الرمز أو كلمة السر</label>
+        <input id="pw" type="password" autocomplete="current-password" required>
+      </div>
+      <p class="msg bad hidden" id="loginErr" role="alert"></p>
+      <button class="btn btn-red" type="submit" id="loginBtn">دخول</button>
+      <button class="linkbtn" type="button" id="forgot">نسيت كلمة السر؟</button>
+    </form>
+  </div>
+</section>
+
+<!-- 2) تغيير كلمة السر (أول دخول أو استرجاع) -->
+<section id="v-password" class="hidden">
+  <div class="login-box" style="min-height:calc(100vh - 64px)">
+    <form class="login-card" id="pwForm" novalidate>
+      <h2>اختر كلمة سر جديدة</h2>
+      <p class="small" id="pwHint">هذا أول دخول لك. لحماية حسابك، اختر كلمة سر خاصة بك بدل الرمز المؤقت.</p>
+      <div class="field">
+        <label for="pw1">كلمة السر الجديدة (8 أحرف على الأقل)</label>
+        <input id="pw1" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <div class="field">
+        <label for="pw2">أعد كتابتها</label>
+        <input id="pw2" type="password" autocomplete="new-password" minlength="8" required>
+      </div>
+      <p class="msg bad hidden" id="pwErr" role="alert"></p>
+      <button class="btn btn-red" type="submit" id="pwBtn">حفظ والدخول</button>
+    </form>
+  </div>
+</section>
+
+<!-- 3) لوحة الطالب -->
+<section id="v-kurs" class="hidden">
+  <div class="hero">
+    <div class="wrap">
+      <div>
+        <h1 id="helloTitle"></h1>
+        <p id="weekSub"></p>
+      </div>
+      <div class="level" aria-label="المستوى A1">A1</div>
+    </div>
+    <div class="wrap" style="padding-top:0;padding-bottom:26px;display:block">
+      <div class="flight" id="flight" aria-hidden="true"></div>
+      <div class="weeks" id="weeks"></div>
+      <div class="weeks-l"><span>Woche 1 · A1</span><span>Woche 26 · B1</span></div>
+      <p class="pct" id="pct"></p>
+    </div>
+  </div>
+  <main class="wrap">
+    <div class="sec-t"><h2>واجباتك</h2><span class="small motto" id="motto"></span></div>
+    <div class="tasks" id="tasks"></div>
+    <div class="teacher-link hidden" id="teacherLink"><a class="btn btn-line" href="#lehrer">صفحة الأستاذ: نتائج الطلبة</a></div>
+  </main>
+</section>
+
+<!-- 4) صفحة الواجب -->
+<section id="v-hw" class="hidden">
+  <div class="hw-head">
+    <div class="wrap">
+      <a class="back" href="#kurs"><svg aria-hidden="true"><use href="#arrow"/></svg>العودة إلى واجباتي</a>
+      <h1 lang="de" dir="ltr" style="text-align:right" id="hwTitle"></h1>
+      <p class="meta" id="hwMeta"></p>
+      <nav class="steps" id="steps" aria-label="أجزاء الواجب"></nav>
+    </div>
+  </div>
+  <div class="wrap vid hidden" id="vid"></div>
+  <div class="wrap teil" id="teil"></div>
+</section>
+
+<!-- 5) صفحة الأستاذ -->
+<section id="v-lehrer" class="hidden">
+  <main class="wrap">
+    <a class="back" href="#kurs" style="color:var(--gray)"><svg aria-hidden="true"><use href="#arrow"/></svg>العودة</a>
+    <div class="sec-t"><h2>نتائج الطلبة</h2><span class="small">أفضل نتيجة لكل جزء، نتيجة المحاولة الأولى، وتاريخ التسليم</span></div>
+    <div id="results"></div>
+    <div class="sec-t" style="margin-top:32px"><h2>التسجيلات الصوتية (Sprechen)</h2></div>
+    <div class="scroll" id="subs"></div>
+  </main>
+</section>
+
+<footer><div class="wrap">Sprachweg Lernen · <a href="https://sprachweg.ma">sprachweg.ma</a> · الفيديوهات من قناة DW الرسمية «Nicos Weg»</div></footer>
+
+<script src="js/supabase-2.120.1.js"></script>
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
