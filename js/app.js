@@ -48,6 +48,7 @@ let rate = 1; try { rate = +localStorage.getItem('sw-rate') || 1; } catch(e){}
 const A = { el: null, box: null, small: null };
 const fmtT = t => isFinite(t) ? Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0') : '0:00';
 function player(key, label){
+  if (!key || !aud(key)) return '';            // kein Clip → kein Abspiel-Knopf (nie Browser-Stimme)
   return `<div class="pl" data-key="${esc(key)}"><button type="button" class="pl-btn" aria-label="Abspielen">${ICON.play}</button>
     <div class="pl-mid"><span class="pl-l">${esc(label || 'Hör zu')}</span><div class="pl-bar"><i></i></div></div>
     <span class="pl-t" dir="ltr">0:00</span>
@@ -219,7 +220,7 @@ async function drawKurs(){
     sb.from('homeworks').select('id, week, day, title, subtitle, sort, published, teile').order('week').order('sort'),
     questionCounts(), myBest(),
     sb.from('answers').select('homework_id').eq('user_id', me.id),
-    sb.from('submissions').select('homework_id').eq('user_id', me.id),
+    sb.from('submissions').select('homework_id, slot').eq('user_id', me.id),
     hwStates()
   ]);
   const list = hws || [];
@@ -238,7 +239,7 @@ async function drawKurs(){
     const t = best[h.id], max = counts[h.id] || 0;
     return `<div class="task on">
       <div class="day" lang="de">${esc(h.day)}</div>
-      <div><h3 lang="de">${esc(h.title)}</h3><p lang="de" dir="ltr" style="text-align:right">Woche ${h.week} · ${esc(h.subtitle)}</p></div>
+      <div><h3 lang="de">${esc(h.title)}${h.published ? '' : ' <span class="tag late" lang="ar">مسودة · يراها الأستاذ فقط</span>'}</h3><p lang="de" dir="ltr" style="text-align:right">Woche ${h.week} · ${esc(h.subtitle)}</p></div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         ${t !== undefined ? `<span class="tag done" dir="ltr">${fmt(t)} / ${max}</span>` : ''}
         ${dueTag((myClosed || {})[h.id] || {})}
@@ -265,10 +266,10 @@ const WEEKS = 26, HW_PER_WEEK = 3;
 function coursePct(hws, counts, ans, subs){
   let sum = 0;
   hws.forEach(h => {
-    const speak = (h.teile || []).some(t => t.media && t.media.type === 'speak') ? 1 : 0;
-    const total = (counts[h.id] || 0) + speak;
+    const dl = deliverables(h.teile);
+    const total = (counts[h.id] || 0) + dl.length;
     if (!total) return;
-    const done = ans.filter(a => a.homework_id === h.id).length + (speak && subs.some(x => x.homework_id === h.id) ? 1 : 0);
+    const done = ans.filter(a => a.homework_id === h.id).length + dl.filter(x => subs.some(y => y.homework_id === h.id && y.slot === x.slot)).length;
     sum += Math.min(1, done / total);
   });
   return Math.min(100, sum / (WEEKS * HW_PER_WEEK) * 100);
@@ -309,7 +310,9 @@ const aud = key => cur && cur.urls[P.audio(key)];
 function imgTag(im, cls){
   if (!im) return '';
   const u = cur.urls[P.bild(im.src)];
-  return u ? `<img class="${cls || 'qimg'}" src="${esc(u)}" alt="${esc(im.alt || '')}" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+  // Bild fehlt noch im Speicher → grauer Platzhalter mit der Bild-ID
+  return u ? `<img class="${cls || 'qimg'}" src="${esc(u)}" alt="${esc(im.alt || '')}" loading="lazy" decoding="async" onerror="this.remove()">`
+           : `<div class="${cls || 'qimg'} img-ph" role="img" aria-label="${esc(im.alt || '')}" lang="de" dir="ltr">${esc(im.src.replace(/^(HA\d+_\d+[a-z]?)_.*$/, '$1'))}</div>`;
 }
 function mediaPaths(hw, qs){
   const p = new Set();
@@ -319,6 +322,7 @@ function mediaPaths(hw, qs){
     if (m.audio) p.add(P.audio(m.audio));
     (m.words || []).forEach(w => { if (w.image) p.add(P.bild(w.image.src)); if (w.audio) p.add(P.audio(w.audio)); });
     Object.values(m.letters || {}).forEach(k => p.add(P.audio(k)));
+    (m.items || []).forEach(it => { if (it.image) p.add(P.bild(it.image.src)); (it.choose || []).forEach(c => c.image && p.add(P.bild(c.image.src))); });
   });
   qs.forEach(q => {
     const d = q.data || {};
@@ -353,12 +357,12 @@ async function openHw(id){
     sb.from('homeworks').select('*').eq('id', id).single(),
     sb.from('questions').select('id, teil, sort, type, prompt, data').eq('homework_id', id).order('sort'),
     sb.from('answers').select('question_id, answer, points, best_points').eq('homework_id', id).eq('user_id', me.id),
-    sb.from('submissions').select('id').eq('homework_id', id).eq('user_id', me.id).limit(1),
+    sb.from('submissions').select('slot, kind, body, created_at').eq('homework_id', id).eq('user_id', me.id).order('created_at'),
     hwStates()
   ]);
   if (!hw){ location.hash = 'kurs'; return; }
   const stt = (cl || {})[id] || {};
-  cur = { hw, qs: qs || [], urls: {}, st: {}, sent: !!(subs && subs.length), i: 0, due: stt.due || null, due_local: stt.due_local || null, reason: stt.reason || null,
+  cur = { hw, qs: qs || [], urls: {}, st: {}, subs: subs || [], i: 0, mSel: null, due: stt.due || null, due_local: stt.due_local || null, reason: stt.reason || null,
           closed: stt.reason === 'submitted' ? stt.closed_at : stt.reason === 'deadline' ? stt.due : null };
   (ans || []).forEach(a => cur.st[a.question_id] = { ans: a.answer, saved: { points: +a.points, best: +a.best_points } });
   if (cur.closed) await loadCorrections(id);
@@ -367,7 +371,8 @@ async function openHw(id){
   const S = [];
   (hw.teile || []).forEach(t => {
     const qn = cur.qs.filter(q => q.teil === t.n), m = t.media || {};
-    if (m.type === 'speak') S.push({ kind: 'speak', t });
+    if (m.type === 'speak') speakItems(t).forEach((it, k, all) => S.push({ kind: 'speak', t, it, k, n: all.length }));
+    else if (m.type === 'write') S.push({ kind: 'write', t });
     else if (m.type || (t.image && qn.length)) S.push({ kind: 'intro', t });
     qn.forEach((q, k) => S.push({ kind: 'q', t, q, k, n: qn.length }));
   });
@@ -375,13 +380,39 @@ async function openHw(id){
   cur.S = S;
   // المتابعة من أول سؤال لم يُجب عنه
   let i = S.findIndex(s => s.kind === 'q' && !cur.st[s.q.id]);
-  if (i < 0) i = S.findIndex(s => s.kind === 'speak' && !cur.sent);
+  if (i < 0) i = S.findIndex(s => (s.kind === 'speak' && !sent(s.it.slot)) || (s.kind === 'write' && !sent('text')));
   if (i < 0) i = S.length - 1;
   else if (i > 0 && S[i - 1].kind === 'intro' && S[i - 1].t === S[i].t && !cur.qs.some(q => q.teil === S[i].t.n && cur.st[q.id])) i--;
   cur.i = i;
   $('hwTitle').textContent = `${hw.title} · Woche ${hw.week} · ${DAYS[hw.day] || hw.day}`;
   $('hwMeta').innerHTML = `<span lang="de" dir="ltr">${esc(hw.subtitle)}</span>` + dueTag(cur);
   show('hw'); draw();
+}
+/* ---------- Abgaben ohne Punkte: Aufnahmen (speak) und Text (write) ---------- */
+function speakItems(t){
+  const m = t.media || {};
+  return m.items && m.items.length ? m.items : [{ slot: 'r1', de: m.de || '', min: 30, max: 60 }];
+}
+function deliverables(teile){            // [{t, slot, label}]
+  const out = [];
+  (teile || []).forEach(t => {
+    const m = t.media || {};
+    if (m.type === 'speak') speakItems(t).forEach((it, k, all) => out.push({ t, slot: it.slot, label: all.length > 1 ? `Aufnahme ${k + 1}` : 'Aufnahme' }));
+    if (m.type === 'write') out.push({ t, slot: 'text', label: 'Text' });
+  });
+  return out;
+}
+const sent = slot => cur.subs.some(x => x.slot === slot);
+const lastText = () => { const t = cur.subs.filter(x => x.kind === 'text'); return t.length ? t[t.length - 1].body : ''; };
+const seenKey = t => `sw-seen:${me.id}:${cur.hw.id}:${t.n}`;
+const seen = t => { try { return localStorage.getItem(seenKey(t)) === '1'; } catch(e){ return false; } };
+function teilDone(t){
+  const qn = cur.qs.filter(q => q.teil === t.n), m = t.media || {};
+  if (qn.length) return qn.every(q => bestOf(q.id) !== null);
+  if (m.type === 'speak') return speakItems(t).every(it => sent(it.slot));
+  if (m.type === 'write') return sent('text');
+  if (m.type === 'video') return seen(t);
+  return false;
 }
 const done = () => cur.qs.filter(q => cur.st[q.id] && (cur.st[q.id].res || cur.st[q.id].saved)).length;
 const bestOf = id => { const s = cur.st[id]; if (!s) return null; const r = s.res ? s.res.best : null, v = s.saved ? s.saved.best : null; return Math.max(r ?? -1, v ?? -1) < 0 ? null : Math.max(r ?? 0, v ?? 0); };
@@ -390,7 +421,7 @@ function drawSteps(){
   const S = cur.S, at = S[cur.i];
   const parts = (cur.hw.teile || []).map(t => {
     const qn = cur.qs.filter(q => q.teil === t.n);
-    const ok = qn.length ? qn.every(q => bestOf(q.id) !== null) : cur.sent;
+    const ok = teilDone(t);
     const first = S.findIndex(s => s.t === t);
     return `<button type="button" data-go="${first}" aria-current="${!!(at.t && at.t.n === t.n)}"><span class="dot ${ok ? 'ok' : ''}"></span>Teil ${t.n}</button>`;
   });
@@ -402,8 +433,8 @@ function drawSteps(){
 function head(s){
   const t = s.t, total = cur.qs.length, d = done();
   return `<div class="prog" dir="ltr"><div class="prog-bar"><i style="width:${d / total * 100}%"></i></div><span lang="de">${d} / ${total}</span></div>
-    <div class="teil-h" dir="ltr"><h2 lang="de">Teil ${t.n} – ${esc(t.de)}</h2>${s.kind === 'q' ? `<span class="pts" lang="de">Frage ${s.k + 1} von ${s.n}</span>` : ''}</div>
-    ${t.hilfe ? `<details class="hilfe" ${s.kind !== 'q' || s.k === 0 ? 'open' : ''}><summary>شرح بالدارجة</summary><p>${bidi(t.hilfe)}</p></details>` : ''}`;
+    <div class="teil-h" dir="ltr"><h2 lang="de">Teil ${t.n} – ${esc(t.de)}</h2>${s.kind === 'q' ? `<span class="pts" lang="de">Frage ${s.k + 1} von ${s.n}</span>` : s.kind === 'speak' && s.n > 1 ? `<span class="pts" lang="de">Aufnahme ${s.k + 1} von ${s.n}</span>` : ''}</div>
+    ${t.hilfe ? `<details class="hilfe" ${(s.kind !== 'q' && s.kind !== 'speak') || !s.k ? 'open' : ''}><summary>شرح بالدارجة</summary><p>${bidi(t.hilfe)}</p></details>` : ''}`;
 }
 function nav(s, mid){
   const prev = cur.i > 0, nextLabel = cur.S[cur.i + 1] && cur.S[cur.i + 1].kind === 'result' ? 'Ergebnis' : 'Weiter';
@@ -433,7 +464,8 @@ function draw(){
   if (s.kind === 'result') { box.innerHTML = result(); return; }
   let h = head(s);
   if (s.kind === 'intro') h += intro(s.t) + nav(s);
-  if (s.kind === 'speak') h += speak(s.t) + nav(s);
+  if (s.kind === 'speak') h += speak(s.t, s.it) + nav(s);
+  if (s.kind === 'write') h += write(s.t) + nav(s);
   if (s.kind === 'q') h += question(s);
   box.innerHTML = h;
 }
@@ -451,7 +483,11 @@ function intro(t){
       }).join('')}</div></div>`;
   }
   if (t.image) h += imgTag(t.image, 'teil-img');
-  if (m.type === 'video') h += `<p class="note" lang="de" dir="ltr">Sieh dir das Video oben an und beantworte dann die Fragen.</p>`;
+  if (m.type === 'video' && cur.qs.some(q => q.teil === t.n)) h += `<p class="note" lang="de" dir="ltr">Sieh dir das Video oben an und beantworte dann die Fragen.</p>`;
+  else if (m.type === 'video'){
+    h += `<div class="seen" lang="de" dir="ltr"><p>${esc(m.task || 'Schau das Video.')}${m.optional ? ' <span class="tag">freiwillig · ohne Punkte</span>' : ''}</p>
+      ${seen(t) ? `<p class="msg ok">${ICON.check} Video gesehen</p>` : `<button type="button" class="btn btn-line" data-act="seen">${ICON.check}Ich habe das Video gesehen</button>`}</div>`;
+  }
   if (m.type === 'alphabet'){
     h += `<div class="media"><h3 lang="de">Das Alphabet</h3>${player(m.audio, 'Das Alphabet A–Z, Ä Ö Ü ß')}
       <div class="alpha" dir="ltr">${Object.entries(m.letters || {}).filter(([, k]) => aud(k)).map(([c]) => `<button type="button" data-letter="${esc(c)}" aria-label="${esc(c)} anhören">${esc(c)}</button>`).join('')}</div></div>`;
@@ -464,27 +500,28 @@ function question(s){
   const locked = !!r || !!cur.closed;
   let h = `<div class="q ${r ? (r.points >= 1 ? 'ok' : 'bad') : ''}" dir="ltr">`;
   h += imgTag(d.image);
-  if (d.audio) h += `<div class="audio-q">${d.icon ? `<span class="qicon" title="${d.icon === 'pen' ? 'Diktat' : 'Hören'}">${ICON[d.icon]}</span>` : ''}${player(d.audio, d.icon === 'pen' ? 'Diktat' : 'Hör zu')}</div>`;
+  if (d.audio && aud(d.audio)) h += `<div class="audio-q">${d.icon ? `<span class="qicon" title="${d.icon === 'pen' ? 'Diktat' : 'Hören'}">${ICON[d.icon]}</span>` : ''}${player(d.audio, d.icon === 'pen' ? 'Diktat' : 'Hör zu')}</div>`;
   h += `<p class="q-t" lang="de">${rich(q.prompt)}</p>`;
   if (d.darija) h += `<details class="dj" dir="rtl" ${djOpen ? 'open' : ''}><summary>ترجمة بالدارجة</summary><p>${bidi(d.darija)}</p></details>`;
   if (q.type === 'mc'){
     h += `<div class="opts" role="radiogroup" lang="de">` + d.options.map((o, k) => {
       const mark = r ? (o === r.right ? 'is-right' : (o === a ? 'is-wrong' : '')) : '';
-      return `<label class="opt ${mark}"><input type="radio" name="${esc(q.id)}" value="${k}" ${a === o ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${formalIcon(o)}${esc(o)}</span></label>`;
+      const icon = d.flags && d.flags[o] ? `<img class="flag" src="img/flags/${esc(d.flags[o])}.svg" alt="" width="40" height="30">` : formalIcon(o);
+      return `<label class="opt ${mark} ${d.flags ? 'opt-flag' : ''}"><input type="radio" name="${esc(q.id)}" value="${k}" ${a === o ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${icon}${esc(o)}</span></label>`;
     }).join('') + `</div>`;
   }
   if (q.type === 'text'){
     h += `<input class="txt" lang="de" type="text" data-q="${esc(q.id)}" value="${esc(typeof a === 'string' ? a : '')}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" ${locked ? 'disabled' : ''} aria-label="Antwort" placeholder="…">`;
   }
-  if (q.type === 'match'){
-    h += `<div class="match">` + d.rows.map((row, k) => {
-      const v = Array.isArray(a) ? a[k] : null;
-      const rc = r ? (r.right[k] === v ? 'row-ok' : 'row-bad') : '';
-      const left = row.img ? imgTag(row.img, 'row-img') : `<span lang="de">${esc(row.text)}</span>`;
-      return `<div class="match-row ${rc}"><div class="l">${left}</div>
-        <select data-q="${esc(q.id)}" data-k="${k}" lang="de" ${locked ? 'disabled' : ''} aria-label="wählen">
-          <option value="">– wählen –</option>${d.choices.map(c => `<option ${v === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-        </select></div>`;
+  if (q.type === 'match') h += matchUI(q, a, r, locked);
+  if (q.type === 'multi'){
+    const v = Array.isArray(a) ? a : [];
+    h += `<div class="multi">` + d.fields.map((f, k) => {
+      const rc = r ? (r.right[k] === v[k] ? 'row-ok' : 'row-bad') : '';
+      return `<label class="multi-row ${rc}"><span class="multi-l" lang="de">${esc(f.label)}</span>
+        <select data-q="${esc(q.id)}" data-k="${k}" lang="de" ${locked ? 'disabled' : ''}>
+          <option value="">– wählen –</option>${f.options.map(o => `<option ${v[k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        </select></label>`;
     }).join('') + `</div>`;
   }
   if (q.type === 'order') h += orderUI(q, a, r);
@@ -493,8 +530,10 @@ function question(s){
     if (r.points >= 1) t = `<b>${ICON.check} Richtig!</b>`;
     else if (q.type === 'order') t = `<b>${ICON.cross} ${fmt(r.points * d.cards.length)} von ${d.cards.length} Plätzen richtig.</b> Die richtige Reihenfolge steht unten.`;
     else if (q.type === 'match') t = `<b>${ICON.cross} ${fmt(r.points * d.rows.length)} von ${d.rows.length} richtig.</b> Lösung: ${d.rows.map((row, k) => `<span>${row.text ? esc(row.text) + ' → ' : (k + 1) + '. '}${esc(r.right[k])}</span>`).join(' · ')}`;
+    else if (q.type === 'multi') t = `<b>${ICON.cross} ${fmt(r.points * d.fields.length)} von ${d.fields.length} richtig.</b> Lösung: ${d.fields.map((f, k) => `<span>${esc(f.label)} ${esc(r.right[k])}</span>`).join(' · ')}`;
     else t = `<b>${ICON.cross} Leider falsch.</b> Lösung: <span>${esc(r.right)}</span>`;
-    h += `<div class="mark" lang="de" dir="ltr" role="status">${t}</div>`;
+    const ex = r.after ? [r.after.text, r.points < 1 ? r.after.wrong : ''].filter(Boolean) : [];
+    h += `<div class="mark" lang="de" dir="ltr" role="status">${t}${ex.map(x => `<span class="mark-x">${esc(x)}</span>`).join('')}</div>`;
     if (r.after && r.after.dialog){
       h += `<div class="after"><p class="after-t" lang="de">${q.type === 'order' ? 'Richtige Reihenfolge:' : 'Hör dir den Dialog an:'}</p>${r.after.audio ? player(r.after.audio, 'Dialog') : ''}
         <ol class="dialog" lang="de" dir="ltr">${r.after.dialog.map(l => `<li>${esc(l)}</li>`).join('')}</ol></div>`;
@@ -542,9 +581,45 @@ function orderTake(j){
   if (cur.st[q.id].res) return;
   a[j] = null; draw();
 }
+/* ---------- Zuordnen per Tippen: links antippen, dann die passende Antwort ---------- */
+function matchAns(q){
+  const st = cur.st[q.id] = cur.st[q.id] || {};
+  if (!Array.isArray(st.ans) || st.ans.length !== q.data.rows.length) st.ans = q.data.rows.map(() => null);
+  return st.ans;
+}
+function matchUI(q, a, r, locked){
+  const d = q.data, n = d.rows.length, v = Array.isArray(a) && a.length === n ? a : d.rows.map(() => null);
+  const sel = locked ? null : cur.mSel;
+  let h = `<div class="tmatch" lang="de">` + d.rows.map((row, k) => {
+    const rc = r ? (r.right[k] === v[k] ? 'row-ok' : 'row-bad') : '';
+    const left = row.img ? imgTag(row.img, 'row-img') : `<span>${esc(row.text)}</span>`;
+    return `<div class="trow ${rc} ${sel === k ? 'sel' : ''}">
+      <button type="button" class="trow-l" ${locked ? 'disabled' : `data-mrow="${k}"`} aria-pressed="${sel === k}">${left}</button>
+      <button type="button" class="trow-a ${v[k] ? 'full' : ''}" ${locked || !v[k] ? 'disabled' : `data-mclear="${k}" aria-label="Antwort entfernen"`}>${v[k] ? esc(v[k]) : '…'}${r ? (rc === 'row-ok' ? ICON.check : ICON.cross) : ''}</button></div>`;
+  }).join('') + `</div>`;
+  if (!locked){
+    const pool = d.choices.map((c, i) => i).filter(i => !v.includes(d.choices[i]));
+    h += pool.length ? `<p class="pool-t" lang="de">${sel === null ? 'Tippe links auf eine Zeile, dann hier auf die passende Antwort:' : 'Jetzt die passende Antwort antippen:'}</p>
+      <div class="pool" lang="de">${pool.map(i => `<button type="button" class="mch" data-mch="${i}">${esc(d.choices[i])}</button>`).join('')}</div>`
+      : `<p class="pool-t" lang="de">Alles zugeordnet. Tippe auf eine Antwort, um sie zu entfernen – oder drücke „Prüfen“.</p>`;
+  }
+  return h;
+}
+function matchPick(k){ cur.mSel = cur.mSel === k ? null : k; draw(); }
+function matchPut(i){
+  const q = cur.S[cur.i].q, a = matchAns(q);
+  let k = cur.mSel; if (k === null || k === undefined) k = a.indexOf(null);
+  if (k < 0) return;
+  a[k] = q.data.choices[i];
+  const nx = a.indexOf(null); cur.mSel = null;
+  setAns(q.id, a); draw();
+  if (nx < 0){ const b = document.querySelector('[data-act="check"]'); if (b) b.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+}
+function matchClear(k){ const q = cur.S[cur.i].q, a = matchAns(q); a[k] = null; cur.mSel = k; setAns(q.id, a); draw(); }
 function hasAnswer(q){
   const a = (cur.st[q.id] || {}).ans;
   if (q.type === 'match') return Array.isArray(a) && a.some(Boolean);
+  if (q.type === 'multi') return Array.isArray(a) && a.length === q.data.fields.length && a.every(Boolean);
   if (q.type === 'order') return Array.isArray(a) && a.length === q.data.cards.length && a.every(Boolean);
   return typeof a === 'string' && a.trim() !== '';
 }
@@ -589,10 +664,10 @@ function dueTag(st){
   if (st.due) return ` <span class="tag due" lang="de" dir="ltr">Abgabe bis ${esc(fmtDue(st.due_local))} · ${esc(left(st.due))}</span>`;
   return '';
 }
-function submitBox(open, speakT){
+function submitBox(open, dl){
   if (cur.reason === 'deadline') return `<div class="closed late" dir="ltr" lang="de">${ICON.cross}<div><b>Die Abgabefrist ist vorbei (${esc(fmtDue(cur.due_local))}).</b><span>Deine Antworten wurden automatisch abgegeben. Du kannst alles ansehen, aber nichts mehr ändern.</span></div></div>`;
   if (cur.closed) return `<div class="closed" dir="ltr" lang="de">${ICON.check}<div><b>Abgegeben am ${esc(fmtDate(cur.closed))}</b><span>Du kannst alles ansehen, aber nichts mehr ändern.</span></div></div>`;
-  const miss = [open ? `${open} Fragen ohne Antwort` : '', speakT && !cur.sent ? 'keine Aufnahme (Teil ' + speakT.n + ')' : ''].filter(Boolean);
+  const miss = [open ? `${open} Fragen ohne Antwort` : '', ...dl.filter(x => !sent(x.slot)).map(x => `${x.label} fehlt (Teil ${x.t.n})`)].filter(Boolean);
   return `<div class="submit">
     <h3 lang="de">Hausaufgabe abgeben</h3>
     <p class="small">ملي تسلّم الواجب، كيتقفل: تقدر تشوف الأجوبة والتصحيح، ولكن ما تقدرش تعاود ولا تبدّل. قبل ما تسلّم، تقدر تعاود أي سؤال شحال ما بغيتي.</p>
@@ -612,7 +687,7 @@ async function closeHw(){
 function result(){
   const teile = (cur.hw.teile || []);
   const graded = teile.filter(t => cur.qs.some(q => q.teil === t.n));
-  const speakT = teile.find(t => t.media && t.media.type === 'speak');
+  const dl = deliverables(teile);
   const max = cur.qs.length, total = cur.qs.reduce((s, q) => s + (bestOf(q.id) || 0), 0);
   const open = cur.qs.filter(q => bestOf(q.id) === null).length;
   const p = max ? Math.round(total / max * 100) : 0;
@@ -624,32 +699,39 @@ function result(){
       <div><h3 lang="de">Punkte pro Teil</h3><div class="rows" dir="ltr">
         ${graded.map(t => { const qn = cur.qs.filter(q => q.teil === t.n), sc = qn.reduce((a, q) => a + (bestOf(q.id) || 0), 0);
           return `<div><span class="t" lang="de">Teil ${t.n} · ${esc(t.de)}</span><i><b style="width:${sc / qn.length * 100}%"></b></i><span>${fmt(sc)}/${qn.length}</span></div>`; }).join('')}
-        ${speakT ? `<div><span class="t" lang="de">Teil ${speakT.n} · ${esc(speakT.de)}</span><span lang="de" class="${cur.sent ? 'sent' : 'small'}">${cur.sent ? 'Gesendet ✓' : 'Nicht gesendet'}</span><span></span></div>` : ''}
+        ${dl.map(x => `<div><span class="t" lang="de">Teil ${x.t.n} · ${esc(x.t.de)}${dl.filter(y => y.t === x.t).length > 1 ? ' · ' + esc(x.label) : ''}</span><span lang="de" class="${sent(x.slot) ? 'sent' : 'small'}">${sent(x.slot) ? 'Gesendet ✓' : 'Nicht gesendet'}</span><span></span></div>`).join('')}
       </div></div>
     </div>
-    ${submitBox(open, speakT)}
+    ${submitBox(open, dl)}
     <div class="nav" dir="ltr" lang="de"><button class="btn btn-line" type="button" data-go="${cur.i - 1}"><svg aria-hidden="true" style="transform:scaleX(-1)"><use href="#arrow"/></svg>Zurück</button>
       <a class="btn btn-red" href="#kurs">Zu meinen Aufgaben</a></div>`;
 }
 
-/* ---------- Teil 6: التسجيل (30–60 ثانية) ---------- */
-const REC_MIN = 30, REC_MAX = 60;
-let rec = null, chunks = [], recT0 = 0, recTimer = null, pending = null, pendingSec = 0;
-function speak(t){
-  const m = t.media || {};
-  if (cur.closed) return `<div class="speak">${imgTag(t.image, 'teil-img')}<blockquote lang="de" dir="ltr">${esc(m.de || '')}</blockquote>
-    <p class="msg ${cur.sent ? 'ok' : 'bad'}" lang="de" dir="ltr">${cur.sent ? 'Gesendet ✓' : 'Keine Aufnahme gesendet.'} Die Hausaufgabe ist abgegeben.</p></div>`;
-  return `<div class="speak">${imgTag(t.image, 'teil-img')}
-    <blockquote lang="de" dir="ltr">${esc(m.de || '')}</blockquote>
+/* ---------- التسجيل الصوتي (Aufnahmen) ---------- */
+let rec = null, chunks = [], recT0 = 0, recTimer = null, pending = null, pendingSec = 0, chosen = {};
+const recLim = it => ({ min: it.min ?? 30, max: it.max ?? 60 });
+function helpChips(list){ return list && list.length ? `<p class="chips" lang="de" dir="ltr">${list.map(x => `<span>${esc(x)}</span>`).join('')}</p>` : ''; }
+function speak(t, it){
+  const L = recLim(it), done = sent(it.slot);
+  const img = it.choose ? '' : imgTag(it.image || (speakItems(t).length === 1 ? t.image : null), 'teil-img');
+  const pick = it.choose ? `<div class="choose" dir="ltr" lang="de">${it.choose.map(c => {
+      const on = chosen[it.slot] === c.name || (!chosen[it.slot] && lastBody(it.slot) === c.name);
+      return `<button type="button" class="choose-c ${on ? 'on' : ''}" data-choose="${esc(c.name)}" ${cur.closed ? 'disabled' : ''} aria-pressed="${on}">${imgTag(c.image, 'choose-img')}<span>${esc(c.name)}</span></button>`;
+    }).join('')}</div>` : '';
+  if (cur.closed) return `<div class="speak">${img}<blockquote lang="de" dir="ltr">${esc(it.de)}</blockquote>${pick}
+    <p class="msg ${done ? 'ok' : 'bad'}" lang="de" dir="ltr">${done ? 'Gesendet ✓' : 'Keine Aufnahme gesendet.'} Die Hausaufgabe ist abgegeben.</p></div>`;
+  return `<div class="speak">${img}
+    <blockquote lang="de" dir="ltr">${esc(it.de)}</blockquote>${pick}${helpChips(it.help)}
     <div class="rec" dir="ltr">
       <button class="rec-btn" type="button" id="recBtn" aria-label="Aufnahme starten">${ICON.mic}</button>
-      <div><div class="rec-t" id="recT">0:00 / 1:00</div><div class="rec-bar"><i id="recBar"></i></div>
+      <div><div class="rec-t" id="recT">0:00 / ${fmtT(L.max)}</div><div class="rec-bar"><i id="recBar"></i></div>
       <label class="file" lang="de">oder Datei wählen<input type="file" id="recFile" accept="audio/*"></label></div>
     </div>
-    <div id="recOut">${cur.sent ? '<p class="msg ok" lang="de" dir="ltr">Gesendet ✓ – du kannst eine neue Aufnahme schicken, bis du die Hausaufgabe abgibst.</p>' : ''}</div></div>`;
+    <div id="recOut">${done ? '<p class="msg ok" lang="de" dir="ltr">Gesendet ✓ – du kannst neu aufnehmen und nochmal senden, bis du die Hausaufgabe abgibst.</p>' : ''}</div></div>`;
 }
+const lastBody = slot => { const x = cur.subs.filter(y => y.slot === slot); return x.length ? x[x.length - 1].body : null; };
 async function toggleRec(){
-  const btn = $('recBtn');
+  const btn = $('recBtn'), it = cur.S[cur.i].it, L = recLim(it);
   if (rec && rec.state === 'recording'){ rec.stop(); return; }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -664,33 +746,74 @@ async function toggleRec(){
     $('recOut').innerHTML = '';
     recTimer = setInterval(() => {
       const sec = (Date.now() - recT0) / 1000;
-      $('recT').textContent = fmtT(sec) + ' / 1:00'; $('recBar').style.width = Math.min(100, sec / REC_MAX * 100) + '%';
-      $('recBar').classList.toggle('ok', sec >= REC_MIN);
-      if (sec >= REC_MAX) rec.stop();
+      $('recT').textContent = fmtT(sec) + ' / ' + fmtT(L.max); $('recBar').style.width = Math.min(100, sec / L.max * 100) + '%';
+      $('recBar').classList.toggle('ok', sec >= L.min);
+      if (sec >= L.max) rec.stop();
     }, 250);
   } catch(e){
     $('recOut').innerHTML = '<p class="msg bad">ما قدرناش نوصلو للميكروفون. سمح بيه فالمتصفح، ولا ختار ملف صوتي.</p>';
   }
 }
 function preview(blob, sec){
+  const it = cur.S[cur.i].it, L = recLim(it);
   pending = blob; pendingSec = sec || 0;
-  const short = sec && sec < REC_MIN;
+  const short = sec && sec < L.min;
   $('recOut').innerHTML = `<audio controls src="${URL.createObjectURL(blob)}"></audio>
-    ${short ? `<p class="msg bad" lang="de" dir="ltr">Nur ${Math.round(sec)} Sekunden. Bitte mindestens 30 Sekunden sprechen.</p>` : ''}
-    <div style="margin-top:12px"><button class="btn btn-red" type="button" id="send" lang="de" ${short ? 'disabled' : ''}>Senden</button></div>`;
+    ${short ? `<p class="msg bad" lang="de" dir="ltr">Nur ${Math.round(sec)} Sekunden. Bitte mindestens ${L.min} Sekunden sprechen.</p>` : ''}
+    <div style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-red" type="button" id="send" lang="de" ${short ? 'disabled' : ''}>Senden</button>
+    <button class="btn btn-line" type="button" id="recAgain" lang="de">${ICON.replay}Neu aufnehmen</button></div>`;
 }
 async function send(){
   if (!pending) return;
-  const btn = $('send'); btn.disabled = true; btn.textContent = '…';
+  const it = cur.S[cur.i].it, btn = $('send');
+  const who = it.choose ? (chosen[it.slot] || lastBody(it.slot)) : null;
+  if (it.choose && !who){ $('recOut').insertAdjacentHTML('beforeend', '<p class="msg bad" lang="de" dir="ltr">Wähle zuerst oben eine Person. / ختار شخص من الفوق.</p>'); return; }
+  btn.disabled = true; btn.textContent = '…';
   const type = pending.type || 'audio/webm';
   const ext = (type.split('/')[1] || 'webm').split(';')[0].replace('mpeg', 'mp3').replace('x-m4a', 'm4a');
-  const path = `${me.id}/${cur.hw.id}-${Date.now()}.${ext}`;
+  const path = `${me.id}/${cur.hw.id}-${it.slot}-${Date.now()}.${ext}`;
+  const fail = () => { btn.disabled = false; btn.textContent = 'Senden'; $('recOut').insertAdjacentHTML('beforeend', '<p class="msg bad">ما تصيفطش. عاود جرّب.</p>'); };
   const up = await sb.storage.from('sprechen').upload(path, pending, { contentType: type });
-  if (up.error){ btn.disabled = false; btn.textContent = 'Senden'; $('recOut').insertAdjacentHTML('beforeend', '<p class="msg bad">ما تصيفطش. عاود جرّب.</p>'); return; }
-  const ins = await sb.from('submissions').insert({ homework_id: cur.hw.id, path });
-  if (ins.error){ btn.disabled = false; btn.textContent = 'Senden'; $('recOut').insertAdjacentHTML('beforeend', '<p class="msg bad">ما تصيفطش. عاود جرّب.</p>'); return; }
-  cur.sent = true; pending = null; drawSteps();
+  if (up.error) return fail();
+  const row = { homework_id: cur.hw.id, path, kind: 'audio', slot: it.slot, body: who };
+  const ins = await sb.from('submissions').insert(row);
+  if (ins.error) return fail();
+  cur.subs.push({ ...row, created_at: new Date().toISOString() }); pending = null; drawSteps();
   $('recOut').innerHTML = '<p class="msg ok" lang="de" dir="ltr">Gesendet ✓ – die Lehrkraft hört deine Aufnahme.</p>';
+}
+
+/* ---------- Schreiben (Text an die Lehrkraft, ohne Punkte) ---------- */
+const draftKey = () => `sw-draft:${me.id}:${cur.hw.id}`;
+function wChecks(m, txt){
+  const low = (txt || '').toLowerCase();
+  return (m.checks || []).map(c => ({ label: c.label, ok: c.any.some(w => low.includes(w.toLowerCase())) }));
+}
+function wList(m, txt){
+  return wChecks(m, txt).map(c => `<li class="${c.ok ? 'ok' : ''}">${c.ok ? ICON.check : '<i></i>'}${esc(c.label)}</li>`).join('');
+}
+function write(t){
+  const m = t.media || {}, was = lastText();
+  let draft = was; try { draft = localStorage.getItem(draftKey()) ?? was; } catch(e){}
+  const ro = !!cur.closed;
+  return `<div class="write" dir="ltr" lang="de">${imgTag(t.image, 'teil-img')}
+    <p class="q-t">${esc(m.task || '')}</p>${helpChips(m.help)}
+    <textarea id="wtxt" rows="6" maxlength="2000" lang="de" spellcheck="false" ${ro ? 'disabled' : ''} placeholder="Hallo! Ich heiße …">${esc(ro ? was : draft || '')}</textarea>
+    <ul class="wcheck" id="wcheck">${wList(m, ro ? was : draft)}</ul>
+    ${ro ? '' : `<button class="btn btn-red" type="button" data-act="wsend" id="wsend">${was ? 'Nochmal senden' : 'Senden'}</button>`}
+    <div id="wOut">${was ? `<p class="msg ok">Gesendet ✓ ${esc(m.note || '')}</p>` : ''}</div>
+    ${was && m.muster ? `<details class="muster"><summary>Mustertext anzeigen</summary><p>${esc(m.muster)}</p></details>` : ''}</div>`;
+}
+async function wsend(){
+  const t = cur.S[cur.i].t, txt = $('wtxt').value.trim(), btn = $('wsend');
+  if (txt.length < 10){ $('wOut').innerHTML = '<p class="msg bad">Schreib bitte 3 bis 5 Sätze. / كتب 3 حتى 5 جمل.</p>'; return; }
+  btn.disabled = true;
+  const row = { homework_id: cur.hw.id, kind: 'text', slot: 'text', body: txt };
+  const { error } = await sb.from('submissions').insert(row);
+  btn.disabled = false;
+  if (error){ $('wOut').innerHTML = '<p class="msg bad">ما تصيفطش. عاود جرّب.</p>'; return; }
+  cur.subs.push({ ...row, created_at: new Date().toISOString() });
+  try { localStorage.removeItem(draftKey()); } catch(e){}
+  draw();
 }
 
 /* ---------- صفحة الأستاذ ---------- */
@@ -713,7 +836,7 @@ async function drawLehrer(){
     sb.from('homeworks').select('id, week, title, day, teile, due_at').order('week').order('sort'),
     sb.from('questions').select('id, homework_id, teil'),
     sb.from('answers').select('user_id, homework_id, teil, best_points, first_points, updated_at'),
-    sb.from('submissions').select('user_id, homework_id, path, created_at').order('created_at', { ascending: false }),
+    sb.from('submissions').select('user_id, homework_id, path, created_at, kind, slot, body').order('created_at', { ascending: false }),
     sb.from('hw_closed').select('user_id, homework_id, closed_at'),
     hwStates()
   ]);
@@ -722,8 +845,9 @@ async function drawLehrer(){
   const guests = (profs || []).filter(p => p.role === 'student' && p.is_guest && !p.needs_name)
     .sort((a, b) => a.guest_label.localeCompare(b.guest_label));
   let urls = {};
-  if (subs && subs.length){
-    const { data } = await sb.storage.from('sprechen').createSignedUrls(subs.map(s => s.path), 3600);
+  const auds = (subs || []).filter(s => s.kind !== 'text' && s.path);
+  if (auds.length){
+    const { data } = await sb.storage.from('sprechen').createSignedUrls(auds.map(s => s.path), 3600);
     (data || []).forEach(d => { if (d.signedUrl) urls[d.path] = d.signedUrl; });
   }
   $('results').innerHTML = (hws || []).map(h => {
@@ -734,7 +858,9 @@ async function drawLehrer(){
       const mine = (ans || []).filter(a => a.user_id === s.id && a.homework_id === h.id);
       const sum = f => mine.reduce((x, a) => x + +a[f], 0);
       const last = mine.reduce((x, a) => a.updated_at > x ? a.updated_at : x, '');
-      const sub = (subs || []).find(x => x.user_id === s.id && x.homework_id === h.id);
+      // neueste Abgabe pro Aufgabe (Aufnahme 1, Aufnahme 2, Text)
+      const mineSubs = (subs || []).filter(x => x.user_id === s.id && x.homework_id === h.id);
+      const latest = deliverables(h.teile).map(d => ({ d, x: mineSubs.find(y => y.slot === d.slot) })).filter(o => o.x);
       const cl = (closed || []).find(x => x.user_id === s.id && x.homework_id === h.id);
       const late = !cl && h.due_at && new Date() > new Date(h.due_at);
       return `<tr><td>${esc(s.full_name)}${s.is_guest ? ` <span class="small" dir="ltr">(${esc(s.guest_label)})</span>` : ''}${s.must_change_password && !s.is_guest ? ' <span class="tag">لم يدخل بعد</span>' : ''}</td>
@@ -742,7 +868,9 @@ async function drawLehrer(){
         <td class="num"><b>${mine.length ? fmt(sum('best_points')) + '/' + max : '–'}</b></td>
         <td class="num">${mine.length ? fmt(sum('first_points')) : '–'}</td>
         <td class="num">${last ? esc(new Date(last).toLocaleString('fr-MA', { dateStyle: 'short', timeStyle: 'short' })) : '–'}</td>
-        <td>${sub ? (urls[sub.path] ? `<audio controls preload="none" src="${esc(urls[sub.path])}"></audio>` : '✓') : '–'}</td>
+        <td class="abg">${latest.length ? latest.map(({ d, x }) => x.kind === 'text'
+            ? `<details><summary>${esc(d.label)} ✓</summary><p class="txtsub">${esc(x.body)}</p></details>`
+            : `<div><span class="small">${esc(d.label)}${x.body ? ' · ' + esc(x.body) : ''}</span>${urls[x.path] ? `<audio controls preload="none" src="${esc(urls[x.path])}"></audio>` : ' ✓'}</div>`).join('') : '–'}</td>
         <td>${cl ? `<span class="sent">✓ ${esc(fmtDate(cl.closed_at))}</span>` : late ? '<span class="late-t">انتهى الوقت</span>' : '<span class="small">لم يسلّم بعد</span>'}
           ${cl || late ? `<br><button type="button" class="linkbtn" data-reopen="${esc(s.id)}" data-hw="${esc(h.id)}" data-name="${esc(s.full_name)}">فتح من جديد</button>` : ''}</td></tr>`;
     };
@@ -753,12 +881,14 @@ async function drawLehrer(){
         <button type="button" class="btn btn-line btn-sm" data-due="${esc(h.id)}">حفظ</button>
         <span class="small">${(states[h.id] || {}).due_local ? 'الحالي: <span lang="de" dir="ltr">' + esc(fmtDue(states[h.id].due_local)) + '</span>' : 'بدون موعد بعد'}</span></div>
       <div class="scroll"><table class="tbl" lang="de"><thead><tr><th>Name</th>
-      ${teile.map(t => `<th>T${t}</th>`).join('')}<th>Beste</th><th title="Punkte beim 1. Versuch">1. Versuch</th><th>Zuletzt</th><th>Sprechen</th><th>Abgabe</th></tr></thead>
+      ${teile.map(t => `<th>T${t}</th>`).join('')}<th>Beste</th><th title="Punkte beim 1. Versuch">1. Versuch</th><th>Zuletzt</th><th>Aufnahmen / Text</th><th>Abgabe</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="${teile.length + 6}">لا يوجد طلبة بعد.</td></tr>`}</tbody></table></div>`;
   }).join('') || '<p class="small">لا توجد واجبات.</p>';
-  $('subs').innerHTML = subs && subs.length ? `<table class="tbl"><thead><tr><th>الطالب</th><th>الواجب</th><th>التاريخ</th><th>التسجيل</th></tr></thead><tbody>
-    ${subs.map(s => `<tr><td>${esc(((profs || []).find(p => p.id === s.user_id) || {}).full_name || '')}</td><td lang="de">${esc(s.homework_id)}</td><td class="num">${esc(new Date(s.created_at).toLocaleString('fr-MA', { dateStyle: 'short', timeStyle: 'short' }))}</td><td>${urls[s.path] ? `<audio controls preload="none" src="${esc(urls[s.path])}"></audio>` : '–'}</td></tr>`).join('')}
-  </tbody></table>` : '<p class="small">لا توجد تسجيلات بعد.</p>';
+  const lbl = s => s.kind === 'text' ? 'Text' : s.slot === 'r2' ? 'Aufnahme 2' : 'Aufnahme' + (s.slot === 'r1' ? ' 1' : '');
+  $('subs').innerHTML = subs && subs.length ? `<table class="tbl"><thead><tr><th>الطالب</th><th>الواجب</th><th>النوع</th><th>التاريخ</th><th>المحتوى</th></tr></thead><tbody>
+    ${subs.map(s => `<tr><td>${esc(((profs || []).find(p => p.id === s.user_id) || {}).full_name || '')}</td><td lang="de">${esc(s.homework_id)}</td><td lang="de">${esc(lbl(s))}${s.kind !== 'text' && s.body ? ' · ' + esc(s.body) : ''}</td><td class="num">${esc(new Date(s.created_at).toLocaleString('fr-MA', { dateStyle: 'short', timeStyle: 'short' }))}</td>
+      <td>${s.kind === 'text' ? `<p class="txtsub" lang="de" dir="ltr">${esc(s.body)}</p>` : urls[s.path] ? `<audio controls preload="none" src="${esc(urls[s.path])}"></audio>` : '–'}</td></tr>`).join('')}
+  </tbody></table>` : '<p class="small">لا توجد تسجيلات أو نصوص بعد.</p>';
   show('lehrer');
 }
 
@@ -774,15 +904,22 @@ document.addEventListener('click', e => {
   }
   if (el.dataset.go !== undefined){
     const i = +el.dataset.go; if (i < 0 || i >= cur.S.length) return;
-    cur.i = i; draw(); $('v-hw').scrollIntoView(); return;
+    cur.i = i; cur.mSel = null; pending = null; draw(); $('v-hw').scrollIntoView(); return;
   }
   if (el.dataset.act === 'check') return check();
-  if (el.dataset.act === 'retry'){ const q = cur.S[cur.i].q; if (cur.closed) return; delete cur.st[q.id].res; cur.st[q.id].ans = q.type === 'match' ? q.data.rows.map(() => null) : q.type === 'order' ? q.data.cards.map(() => null) : (q.type === 'text' ? '' : null); draw(); return; }
+  if (el.dataset.act === 'retry'){ const q = cur.S[cur.i].q; if (cur.closed) return; delete cur.st[q.id].res; cur.mSel = null; cur.st[q.id].ans = q.type === 'match' ? q.data.rows.map(() => null) : q.type === 'order' ? q.data.cards.map(() => null) : q.type === 'multi' ? q.data.fields.map(() => null) : (q.type === 'text' ? '' : null); draw(); return; }
   if (el.dataset.act === 'close') return closeHw();
   if (el.dataset.reopen) return reopenHw(el);
   if (el.dataset.due) return saveDue(el);
   if (el.id === 'recBtn') return toggleRec();
   if (el.id === 'send') return send();
+  if (el.id === 'recAgain'){ pending = null; $('recOut').innerHTML = ''; return toggleRec(); }
+  if (el.dataset.choose){ chosen[cur.S[cur.i].it.slot] = el.dataset.choose; document.querySelectorAll('.choose-c').forEach(b => { const on = b.dataset.choose === el.dataset.choose; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); return; }
+  if (el.dataset.act === 'wsend') return wsend();
+  if (el.dataset.act === 'seen'){ try { localStorage.setItem(seenKey(cur.S[cur.i].t), '1'); } catch(x){} draw(); return; }
+  if (el.dataset.mrow !== undefined) return matchPick(+el.dataset.mrow);
+  if (el.dataset.mch !== undefined) return matchPut(+el.dataset.mch);
+  if (el.dataset.mclear !== undefined) return matchClear(+el.dataset.mclear);
   if (el.dataset.word !== undefined){
     const w = cur.S[cur.i].t.media.words[+el.dataset.word];
     return playShort(w.audio, el);
@@ -797,12 +934,16 @@ document.addEventListener('change', e => {
   if (el.type === 'radio'){ const q = cur.qs.find(x => x.id === el.name); return setAns(q.id, q.data.options[+el.value]); }
   if (el.tagName === 'SELECT' && el.dataset.q){
     const q = cur.qs.find(x => x.id === el.dataset.q), st = cur.st[q.id] || {};
-    const a = Array.isArray(st.ans) ? st.ans.slice() : q.data.rows.map(() => null);
+    const a = Array.isArray(st.ans) ? st.ans.slice() : (q.data.rows || q.data.fields).map(() => null);
     a[+el.dataset.k] = el.value || null; return setAns(q.id, a);
   }
   if (el.id === 'recFile' && el.files[0]) preview(el.files[0], 0);
 });
-document.addEventListener('input', e => { const el = e.target; if (el.classList.contains('txt')) setAns(el.dataset.q, el.value); });
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.classList.contains('txt')) setAns(el.dataset.q, el.value);
+  if (el.id === 'wtxt'){ $('wcheck').innerHTML = wList(cur.S[cur.i].t.media, el.value); try { localStorage.setItem(draftKey(), el.value); } catch(x){} }
+});
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('txt')){ const b = document.querySelector('[data-act="check"]'); if (b && !b.disabled) check(); }
 });

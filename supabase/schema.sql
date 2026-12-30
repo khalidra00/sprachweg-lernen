@@ -62,7 +62,7 @@ create table if not exists public.questions (
   homework_id text not null references public.homeworks on delete cascade,
   teil        int  not null,
   sort        int  not null default 0,
-  type        text not null check (type in ('mc','text','match','order')),
+  type        text not null check (type in ('mc','text','match','order','multi')),
   prompt      text not null,
   data        jsonb not null default '{}'   -- الخيارات فقط، بدون الإجابة الصحيحة
 );
@@ -70,7 +70,7 @@ create table if not exists public.questions (
 -- الأجوبة الصحيحة: بدون أي صلاحية قراءة من المتصفح
 -- Typ „order“ (Dialog ordnen) auch in schon bestehenden Datenbanken erlauben
 alter table public.questions drop constraint if exists questions_type_check;
-alter table public.questions add constraint questions_type_check check (type in ('mc','text','match','order'));
+alter table public.questions add constraint questions_type_check check (type in ('mc','text','match','order','multi'));
 
 create table if not exists public.question_keys (
   question_id text primary key references public.questions on delete cascade,
@@ -211,7 +211,7 @@ begin
     if lower(regexp_replace(coalesce(p_answer #>> '{}', ''), '\s+', '', 'g')) in
        (select lower(regexp_replace(x, '\s+', '', 'g')) from jsonb_array_elements_text(k) x) then pts := 1; end if;
     k := k -> 0;
-  elsif q.type in ('match', 'order') then
+  elsif q.type in ('match', 'order', 'multi') then
     n := jsonb_array_length(k);
     if jsonb_typeof(p_answer) = 'array' then
       for i in 0 .. n - 1 loop
@@ -337,3 +337,15 @@ begin
 end $$;
 revoke all on function public.set_my_name(text) from public, anon;
 grant execute on function public.set_my_name(text) to authenticated;
+
+-- ---------- Abgaben: mehrere Aufnahmen + Text (ab HA2) ----------
+--   kind  = 'audio' (Datei im Bucket sprechen) oder 'text' (Text in body)
+--   slot  = welche Aufgabe: 'r1', 'r2' (Aufnahmen), 'text' (Schreiben)
+--   body  = Text; bei Aufnahmen optional die gewählte Person
+alter table public.submissions alter column path drop not null;
+alter table public.submissions add column if not exists kind text not null default 'audio';
+alter table public.submissions add column if not exists slot text not null default 'r1';
+alter table public.submissions add column if not exists body text;
+alter table public.submissions drop constraint if exists submissions_kind_check;
+alter table public.submissions add constraint submissions_kind_check
+  check ((kind = 'audio' and path is not null) or (kind = 'text' and body is not null and char_length(body) <= 4000));

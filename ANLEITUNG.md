@@ -74,3 +74,14 @@ python3 tools/lektion.py HA2
 - **لا صوت للمتصفح أبدًا:** كلمة أو حرف بلا ملف صوت يظهر بدون زر تشغيل، ويُكتب في `fehlende_audios.txt` عند تشغيل `tools/lektion.py`.
 - تقطيع الصوت: `python3 tools/schnitt.py` داخل مجلد الدرس، ويكتب `zeitmarken.json`.
 - **ترجمة بالدارجة لكل سؤال (اختيارية):** في `lektion.json` أضف `"darija": {"HA2-T1-1": "…", …}`. تُترجم السؤال فقط، لا الأجوبة. `tools/lektion.py` يذكر الأسئلة التي ليست لها ترجمة.
+
+## Neu ab HA2
+- **Fragen ohne GIFT:** `lektion.json` → `"fragen_liste": [...]` (siehe `HA2/make.py` im privaten Ordner). Jede Frage: `id, teil, type, prompt, data, key`, optional `bild, audio, after, mischen`.
+- **Typ `multi`:** mehrere Auswahlfelder in einer Frage (`data.fields = [{label, options}]`, `key = [..]`), halber Punkt pro Feld.
+- **Flaggen:** `data.flags = {"Marokko": "ma"}` → SVG aus `img/flags/` (keine Emoji).
+- **Feedback:** `after.text` (immer nach dem Prüfen), `after.wrong` (nur bei Fehler, z. B. die Regel).
+- **Zuordnen** funktioniert per Tippen (links, dann Antwort) – für alle Hausaufgaben.
+- **Video ohne Fragen:** `media.optional` + `media.task` → Knopf „Ich habe das Video gesehen“.
+- **Schreiben:** `media.type = "write"` (Text an die Lehrkraft, Häkchen-Prüfung, Mustertext nach dem Senden).
+- **Mehrere Aufnahmen:** `media.type = "speak"` mit `items: [{slot, de, help, min, max, choose}]`.
+- **Unveröffentlicht testen:** `"veroeffentlicht": false` → nur die Lehrkraft sieht die Hausaufgabe (mit Hinweis „مسودة“).

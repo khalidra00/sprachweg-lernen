@@ -78,12 +78,22 @@ def shuffled(items, seed, avoid=None):
 # ---------------- Bauen ----------------
 def build(folder):
     L = json.load(open(os.path.join(folder, 'lektion.json'), encoding='utf-8'))
-    qs = parse_gift(open(os.path.join(folder, L['gift']), encoding='utf-8').read())
+    qs = parse_gift(open(os.path.join(folder, L['gift']), encoding='utf-8').read()) if L.get('gift') else []
     hw = L['id']
     alt = L.get('alt', {})
     rows, keys, sql = [], {}, []
     def img(f): return {'src': f, 'alt': alt.get(f, '')} if f else None
-    for i, q in enumerate(qs):
+    # Fragen direkt aus lektion.json ("fragen_liste"), ohne GIFT – für Typen, die GIFT nicht kennt (multi, Flaggen, …)
+    for i, f in enumerate(L.get('fragen_liste', [])):
+        d = dict(f.get('data', {}))
+        if f.get('bild'): d['image'] = img(f['bild'])
+        if f.get('audio'): d['audio'] = f['audio']; d.setdefault('icon', 'headphones')
+        if L.get('darija', {}).get(f['id']): d['darija'] = L['darija'][f['id']]
+        if 'mischen' in f:   # Antwortmöglichkeiten deterministisch mischen
+            d[f['mischen']] = shuffled(d[f['mischen']], f['id'], d[f['mischen']] if f['type'] != 'mc' else None)
+        rows.append({'id': f['id'], 'homework_id': hw, 'teil': f['teil'], 'sort': i, 'type': f['type'], 'prompt': f['prompt'], 'data': d})
+        keys[f['id']] = {'a': f['key'], 'after': f.get('after')}
+    for i, q in enumerate(qs, start=len(rows)):
         cfg = L.get('fragen', {}).get(q['id'], {})
         d = {}
         # Audio-Platzhalter [AUDIO n]
@@ -134,6 +144,10 @@ def build(folder):
         m = t.get('media') or {}
         for w in m.get('words', []):
             if w.get('bild'): w['image'] = img(w.pop('bild'))
+        for it in m.get('items', []):
+            if it.get('bild'): it['image'] = img(it.pop('bild'))
+            for c in it.get('choose', []):
+                if c.get('bild'): c['image'] = img(c.pop('bild'))
         teile.append(t)
 
     J = lambda x: "'" + json.dumps(x, ensure_ascii=False).replace("'", "''") + "'::jsonb"
@@ -176,6 +190,10 @@ def build(folder):
             if w.get('audio'): files.add(('audio', w['audio'] + '.mp3'))
             else: ohne_ton.append(f"Teil {t['n']} Wortkarte: {w['de']}")
         for c, k in (m.get('letters') or {}).items(): files.add(('audio', k + '.mp3'))
+        for it in m.get('items', []):
+            if it.get('image'): files.add(('bilder', it['image']['src']))
+            for c in it.get('choose', []):
+                if c.get('image'): files.add(('bilder', c['image']['src']))
     missing = [f'{a}/{f}' for a, f in sorted(files) if not os.path.exists(os.path.join(folder, a, f))]
     noalt = sorted({f for a, f in files if a == 'bilder' and not alt.get(f)})
     print(f"OK: {len(rows)} Fragen, {len(teile)} Teile, {len(files)} Dateien verwendet → lektion.sql")
