@@ -97,6 +97,22 @@
   </div>
 </section>
 
+<!-- 2b) الاسم (حسابات الضيوف في الحصة التجريبية) -->
+<section id="v-name" class="hidden">
+  <div class="login-box" style="min-height:calc(100vh - 64px)">
+    <form class="login-card" id="nameForm" novalidate>
+      <h2>مرحبًا بك في الحصة التجريبية</h2>
+      <p class="small">ما هو اسمك الأول؟ سيظهر في المنصة، ويراه الأستاذ مع نتائجك.</p>
+      <div class="field">
+        <label for="firstName">الاسم الأول</label>
+        <input id="firstName" type="text" autocomplete="given-name" maxlength="30" required>
+      </div>
+      <p class="msg bad hidden" id="nameErr" role="alert"></p>
+      <button class="btn btn-red" type="submit" id="nameBtn">ابدأ</button>
+    </form>
+  </div>
+</section>
+
 <!-- 3) لوحة الطالب -->
 <section id="v-kurs" class="hidden">
   <div class="hero">

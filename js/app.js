@@ -14,7 +14,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 /* نصوص الدروس: نسمح فقط بـ <br> و <bdi lang="de"> */
 const rich = s => esc(s).replace(/&lt;br&gt;/g, '<br>').replace(/&lt;bdi lang=&quot;de&quot;&gt;/g, '<bdi lang="de">').replace(/&lt;\/bdi&gt;/g, '</bdi>');
 const fmt = x => (Math.round(x * 100) / 100).toString().replace('.', ',');
-const VIEWS = ['loading', 'login', 'password', 'kurs', 'hw', 'lehrer'];
+const VIEWS = ['loading', 'login', 'password', 'name', 'kurs', 'hw', 'lehrer'];
 function show(v){ VIEWS.forEach(x => $('v-' + x).classList.toggle('hidden', x !== v)); window.scrollTo(0, 0);
   if (v !== 'hw' && $('vid') && $('vid').dataset.yt){ $('vid').innerHTML = ''; delete $('vid').dataset.yt; $('vid').classList.add('hidden'); } }
 function msg(id, text, ok){ const el = $(id); el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'bad'); el.classList.toggle('hidden', !text); }
@@ -132,8 +132,22 @@ async function afterLogin(){
     $('pw1').value = $('pw2').value = ''; msg('pwErr', '');
     show('password'); return;
   }
+  if (me.needs_name){ $('firstName').value = ''; msg('nameErr', ''); show('name'); setTimeout(() => $('firstName').focus(), 50); return; }
   route();
 }
+
+$('nameForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const n = $('firstName').value.trim().replace(/\s+/g, ' ');
+  if (n.length < 2){ msg('nameErr', 'اكتب اسمك الأول (حرفان على الأقل).'); return; }
+  $('nameBtn').disabled = true;
+  const { data, error } = await sb.rpc('set_my_name', { p_name: n });
+  $('nameBtn').disabled = false;
+  if (error){ msg('nameErr', 'تعذّر الحفظ. حاول مرة أخرى.'); return; }
+  me.full_name = data || n; me.needs_name = false;
+  $('userName').textContent = me.full_name; $('avatar').textContent = me.full_name.charAt(0).toUpperCase();
+  location.hash = 'kurs'; route();
+});
 
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -179,7 +193,7 @@ $('logout').addEventListener('click', async () => { stopAudio(); if (sb) await s
 
 /* ---------- التنقل ---------- */
 function route(){
-  if (!me || me.must_change_password || recovery) return;
+  if (!me || me.must_change_password || me.needs_name || recovery) return;
   stopAudio();
   const h = location.hash.replace('#', '');
   if (h.startsWith('ha-')) return openHw(h.slice(3));
@@ -695,7 +709,7 @@ async function reopenHw(el){
 async function drawLehrer(){
   show('loading');
   const [{ data: profs }, { data: hws }, { data: qs }, { data: ans }, { data: subs }, { data: closed }, states] = await Promise.all([
-    sb.from('profiles').select('id, full_name, role, must_change_password').order('full_name'),
+    sb.from('profiles').select('id, full_name, role, must_change_password, is_guest, needs_name, guest_label').order('full_name'),
     sb.from('homeworks').select('id, week, title, day, teile, due_at').order('week').order('sort'),
     sb.from('questions').select('id, homework_id, teil'),
     sb.from('answers').select('user_id, homework_id, teil, best_points, first_points, updated_at'),
@@ -703,7 +717,10 @@ async function drawLehrer(){
     sb.from('hw_closed').select('user_id, homework_id, closed_at'),
     hwStates()
   ]);
-  const students = (profs || []).filter(p => p.role === 'student');
+  // الطلبة الرسميون أولًا، ثم ضيوف الحصة التجريبية الذين دخلوا فعلًا
+  const students = (profs || []).filter(p => p.role === 'student' && !p.is_guest);
+  const guests = (profs || []).filter(p => p.role === 'student' && p.is_guest && !p.needs_name)
+    .sort((a, b) => a.guest_label.localeCompare(b.guest_label));
   let urls = {};
   if (subs && subs.length){
     const { data } = await sb.storage.from('sprechen').createSignedUrls(subs.map(s => s.path), 3600);
@@ -713,14 +730,14 @@ async function drawLehrer(){
     const qn = (qs || []).filter(q => q.homework_id === h.id), max = qn.length;
     const teile = [...new Set(qn.map(q => q.teil))].sort((a, b) => a - b);
     const per = t => qn.filter(q => q.teil === t).length;
-    const rows = students.map(s => {
+    const row = s => {
       const mine = (ans || []).filter(a => a.user_id === s.id && a.homework_id === h.id);
       const sum = f => mine.reduce((x, a) => x + +a[f], 0);
       const last = mine.reduce((x, a) => a.updated_at > x ? a.updated_at : x, '');
       const sub = (subs || []).find(x => x.user_id === s.id && x.homework_id === h.id);
       const cl = (closed || []).find(x => x.user_id === s.id && x.homework_id === h.id);
       const late = !cl && h.due_at && new Date() > new Date(h.due_at);
-      return `<tr><td>${esc(s.full_name)}${s.must_change_password ? ' <span class="tag">لم يدخل بعد</span>' : ''}</td>
+      return `<tr><td>${esc(s.full_name)}${s.is_guest ? ` <span class="small" dir="ltr">(${esc(s.guest_label)})</span>` : ''}${s.must_change_password && !s.is_guest ? ' <span class="tag">لم يدخل بعد</span>' : ''}</td>
         ${teile.map(t => { const m = mine.filter(a => a.teil === t); return `<td class="num">${m.length ? fmt(m.reduce((x, a) => x + +a.best_points, 0)) + '/' + per(t) : '–'}</td>`; }).join('')}
         <td class="num"><b>${mine.length ? fmt(sum('best_points')) + '/' + max : '–'}</b></td>
         <td class="num">${mine.length ? fmt(sum('first_points')) : '–'}</td>
@@ -728,7 +745,9 @@ async function drawLehrer(){
         <td>${sub ? (urls[sub.path] ? `<audio controls preload="none" src="${esc(urls[sub.path])}"></audio>` : '✓') : '–'}</td>
         <td>${cl ? `<span class="sent">✓ ${esc(fmtDate(cl.closed_at))}</span>` : late ? '<span class="late-t">انتهى الوقت</span>' : '<span class="small">لم يسلّم بعد</span>'}
           ${cl || late ? `<br><button type="button" class="linkbtn" data-reopen="${esc(s.id)}" data-hw="${esc(h.id)}" data-name="${esc(s.full_name)}">فتح من جديد</button>` : ''}</td></tr>`;
-    }).join('');
+    };
+    const rows = students.map(row).join('')
+      + (guests.length ? `<tr class="tbl-sep"><td colspan="${teile.length + 6}">ضيوف الحصة التجريبية (${guests.length})</td></tr>` + guests.map(row).join('') : '');
     return `<h3 class="tbl-h" lang="de">Woche ${h.week} · ${esc(h.title)}</h3>
       <div class="due-set"><label>آخر موعد للتسليم (بتوقيت المغرب): <input type="datetime-local" id="due-${esc(h.id)}" value="${(states[h.id] || {}).due_local ? esc(states[h.id].due_local.replace(' ', 'T')) : ''}"></label>
         <button type="button" class="btn btn-line btn-sm" data-due="${esc(h.id)}">حفظ</button>

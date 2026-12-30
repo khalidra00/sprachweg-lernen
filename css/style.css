@@ -374,3 +374,4 @@ select{min-height:52px}
 .dj summary::before{content:"+";display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--ink);color:#fff;font-size:.85rem}
 .dj[open] summary::before{content:"–"}
 .dj p{margin:0;padding:0 12px 10px;line-height:1.7;color:var(--ink)}
+.tbl tr.tbl-sep td{background:var(--beige);font-family:var(--font-ar);font-weight:700;color:var(--gray);padding-top:14px}

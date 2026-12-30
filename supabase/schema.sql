@@ -318,3 +318,22 @@ revoke execute on function public.is_teacher() from anon;
 grant execute on function public.check_answer(text, jsonb) to authenticated;
 grant execute on function public.password_changed() to authenticated;
 grant execute on function public.is_teacher() to authenticated;
+
+-- ---------- حسابات الضيوف (الحصص التجريبية) ----------
+--   probe01 … probe20: نفس الحسابات لكل مجموعة. لا يُطلب تغيير كلمة السر،
+--   بل الاسم الأول عند الدخول. بعد كل مجموعة: tools/gaeste.sh reset
+alter table public.profiles add column if not exists is_guest   boolean not null default false;
+alter table public.profiles add column if not exists needs_name boolean not null default false;
+alter table public.profiles add column if not exists guest_label text not null default '';
+
+create or replace function public.set_my_name(p_name text)
+returns text language plpgsql security definer set search_path = public as $$
+declare n text := btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g'));
+begin
+  if not exists (select 1 from profiles where id = auth.uid() and is_guest) then raise exception 'guests only'; end if;
+  if char_length(n) < 2 or char_length(n) > 30 then raise exception 'name length'; end if;
+  update profiles set full_name = n, needs_name = false where id = auth.uid();
+  return n;
+end $$;
+revoke all on function public.set_my_name(text) from public, anon;
+grant execute on function public.set_my_name(text) to authenticated;
