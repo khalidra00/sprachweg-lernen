@@ -469,7 +469,7 @@ function head(s){
   return `<div class="prog" dir="ltr"><div class="prog-bar"><i style="width:${d / total * 100}%"></i></div><span lang="de">${d} / ${total}</span></div>
     <div class="teil-h" dir="ltr"><h2 lang="de">Teil ${t.n} – ${esc(t.de)}</h2>${s.u ? '' : s.kind === 'q' ? `<span class="pts" lang="de">Frage ${s.k + 1} von ${s.n}</span>` : s.kind === 'speak' && s.n > 1 ? `<span class="pts" lang="de">Aufnahme ${s.k + 1} von ${s.n}</span>` : ''}</div>
     ${s.u ? `<div class="ueb" lang="de" dir="ltr"><div class="ueb-top"><span class="ueb-n">Übung ${s.ui + 1} von ${s.un}${s.u.de ? ' · ' + esc(s.u.de) : ''}</span>
-        <button type="button" class="btn-vid" data-act="vid">${ICON.play}Video noch einmal</button></div>
+</div>
         <p class="ueb-a"><b>${esc(s.u.aufgabe || '')}</b></p>${s.kind === 'q' ? `<span class="ueb-f">Frage ${s.k + 1} / ${s.n}</span>` : ''}</div>` : ''}
     ${(s.u && s.u.hilfe) || t.hilfe ? `<details class="hilfe" ${(s.kind !== 'q' && s.kind !== 'speak' && s.kind !== 'uend') || !s.k ? 'open' : ''}><summary>شرح بالدارجة</summary><p>${bidi((s.u && s.u.hilfe) || t.hilfe)}</p></details>` : ''}`;
 }
@@ -484,7 +484,7 @@ function nav(s, mid){
 // Video bleibt über allen Fragen des Teils stehen (wird beim Weiterblättern nicht neu geladen)
 function drawVideo(s){
   const v = $('vid'), m = s.t && s.t.media;
-  if (s.kind === 'intro' && m && m.type === 'video' && m.youtube){
+  if (m && m.type === 'video' && m.youtube){          // Video bleibt über allen Fragen des Teils (wird nicht neu geladen)
     if (v.dataset.yt !== m.youtube){
       v.innerHTML = `<div class="yt-wrap"><iframe class="yt-frame" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(m.youtube)}?rel=0&playsinline=1" title="${esc(m.title || 'Video')}" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
         <p class="note" lang="de" dir="ltr">${esc(m.credit || m.title || '')}</p>`;
