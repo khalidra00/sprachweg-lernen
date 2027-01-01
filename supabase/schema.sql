@@ -170,9 +170,11 @@ drop policy if exists "read own submissions" on public.submissions;
 create policy "read own submissions" on public.submissions for select to authenticated
   using (user_id = auth.uid() or public.is_teacher());
 
+-- KI-Korrektur (nur die Edge Function „korrigiere-text“ schreibt hier hinein)
+alter table public.submissions add column if not exists ki jsonb;
 drop policy if exists "add own submission" on public.submissions;
 create policy "add own submission" on public.submissions for insert to authenticated
-  with check (user_id = auth.uid() and not public.is_closed(auth.uid(), homework_id));
+  with check (user_id = auth.uid() and not public.is_closed(auth.uid(), homework_id) and ki is null);
 
 revoke all on public.profiles, public.homeworks, public.questions, public.question_keys,
               public.answers, public.submissions, public.hw_closed, public.hw_due_override from anon;

@@ -357,7 +357,7 @@ async function openHw(id){
     sb.from('homeworks').select('*').eq('id', id).single(),
     sb.from('questions').select('id, teil, sort, type, prompt, data').eq('homework_id', id).order('sort'),
     sb.from('answers').select('question_id, answer, points, best_points').eq('homework_id', id).eq('user_id', me.id),
-    sb.from('submissions').select('slot, kind, body, created_at').eq('homework_id', id).eq('user_id', me.id).order('created_at'),
+    sb.from('submissions').select('id, slot, kind, body, path, ki, created_at').eq('homework_id', id).eq('user_id', me.id).order('created_at'),
     hwStates()
   ]);
   if (!hw){ location.hash = 'kurs'; return; }
@@ -445,7 +445,7 @@ function teilDone(t){
   const qn = cur.qs.filter(q => q.teil === t.n), m = t.media || {};
   if (qn.length) return qn.every(q => bestOf(q.id) !== null);
   if (m.type === 'speak') return speakItems(t).every(it => sent(it.slot));
-  if (m.type === 'write') return sent('text');
+  if (m.type === 'write') return korrigiert().length > 0;
   return false;
 }
 const done = () => cur.qs.filter(q => cur.st[q.id] && (cur.st[q.id].res || cur.st[q.id].saved)).length;
@@ -502,6 +502,7 @@ function draw(){
   let h = head(s);
   if (s.kind === 'intro') h += intro(s.t) + nav(s);
   if (s.kind === 'speak') h += speak(s.t, s.it) + nav(s);
+  if (s.kind === 'speak') setTimeout(myRec);
   if (s.kind === 'write') h += write(s.t) + nav(s);
   if (s.kind === 'q') h += question(s);
   if (s.kind === 'uend') h += uend(s) + nav(s);
@@ -739,7 +740,7 @@ function result(){
       <div><h3 lang="de">Punkte pro Teil</h3><div class="rows" dir="ltr">
         ${graded.map(t => { const qn = cur.qs.filter(q => q.teil === t.n), sc = qn.reduce((a, q) => a + (bestOf(q.id) || 0), 0);
           return `<div><span class="t" lang="de">Teil ${t.n} · ${esc(t.de)}</span><i><b style="width:${sc / qn.length * 100}%"></b></i><span>${fmt(sc)}/${qn.length}</span></div>`; }).join('')}
-        ${dl.map(x => `<div><span class="t" lang="de">Teil ${x.t.n} · ${esc(x.t.de)}${dl.filter(y => y.t === x.t).length > 1 ? ' · ' + esc(x.label) : ''}</span><span lang="de" class="${sent(x.slot) ? 'sent' : 'small'}">${sent(x.slot) ? 'Gesendet ✓' : 'Nicht gesendet'}</span><span></span></div>`).join('')}
+        ${dl.map(x => `<div><span class="t" lang="de">Teil ${x.t.n} · ${esc(x.t.de)}${dl.filter(y => y.t === x.t).length > 1 ? ' · ' + esc(x.label) : ''}</span>${x.slot === 'text' ? `<span lang="de" class="${korrigiert().length ? 'sent' : 'small'}">${korrigiert().length ? 'Korrigiert ✓' : 'Nicht korrigiert'}</span>` : `<span lang="de" class="${sent(x.slot) ? 'sent' : 'small'}">${sent(x.slot) ? 'Gespeichert ✓' : 'Nicht gespeichert'}</span>`}<span></span></div>`).join('')}
       </div></div>
     </div>
     ${submitBox(open, dl)}
@@ -759,7 +760,7 @@ function speak(t, it){
       return `<button type="button" class="choose-c ${on ? 'on' : ''}" data-choose="${esc(c.name)}" ${cur.closed ? 'disabled' : ''} aria-pressed="${on}">${imgTag(c.image, 'choose-img')}<span>${esc(c.name)}</span></button>`;
     }).join('')}</div>` : '';
   if (cur.closed) return `<div class="speak">${img}<blockquote lang="de" dir="ltr">${esc(it.de)}</blockquote>${pick}
-    <p class="msg ${done ? 'ok' : 'bad'}" lang="de" dir="ltr">${done ? 'Gesendet ✓' : 'Keine Aufnahme gesendet.'} Die Hausaufgabe ist abgegeben.</p></div>`;
+    <p class="msg ${done ? 'ok' : 'bad'}" lang="de" dir="ltr">${done ? 'Gespeichert ✓' : 'Keine Aufnahme gespeichert.'} Die Hausaufgabe ist abgegeben.</p></div>`;
   return `<div class="speak">${img}
     <blockquote lang="de" dir="ltr">${esc(it.de)}</blockquote>${pick}${helpChips(it.help)}
     <div class="rec" dir="ltr">
@@ -767,7 +768,14 @@ function speak(t, it){
       <div><div class="rec-t" id="recT">0:00 / ${fmtT(L.max)}</div><div class="rec-bar"><i id="recBar"></i></div>
       <label class="file" lang="de">oder Datei wählen<input type="file" id="recFile" accept="audio/*"></label></div>
     </div>
-    <div id="recOut">${done ? '<p class="msg ok" lang="de" dir="ltr">Gesendet ✓ – du kannst neu aufnehmen und nochmal senden, bis du die Hausaufgabe abgibst.</p>' : ''}</div></div>`;
+    <div id="recOut">${done ? `<div data-myrec="${esc(lastPath(it.slot) || '')}"></div><p class="msg ok" lang="de" dir="ltr">Gespeichert ✓ Hör dir deine Aufnahme an. Du kannst neu aufnehmen, bis du die Hausaufgabe abgibst.</p>` : ''}</div></div>`;
+}
+const lastPath = slot => { const x = cur.subs.filter(y => y.slot === slot && y.path); return x.length ? x[x.length - 1].path : null; };
+// eigene gespeicherte Aufnahme wieder anhören (signierte URL, nur für den Schüler selbst)
+async function myRec(){
+  const box = document.querySelector('[data-myrec]'); if (!box || !box.dataset.myrec) return;
+  const { data } = await sb.storage.from('sprechen').createSignedUrl(box.dataset.myrec, 3600);
+  if (data && data.signedUrl && box.isConnected) box.innerHTML = `<audio controls preload="none" src="${esc(data.signedUrl)}"></audio>`;
 }
 const lastBody = slot => { const x = cur.subs.filter(y => y.slot === slot); return x.length ? x[x.length - 1].body : null; };
 async function toggleRec(){
@@ -818,42 +826,89 @@ async function send(){
   const row = { homework_id: cur.hw.id, path, kind: 'audio', slot: it.slot, body: who };
   const ins = await sb.from('submissions').insert(row);
   if (ins.error) return fail();
+  const blobUrl = URL.createObjectURL(pending);
   cur.subs.push({ ...row, created_at: new Date().toISOString() }); pending = null; drawSteps();
-  $('recOut').innerHTML = '<p class="msg ok" lang="de" dir="ltr">Gesendet ✓ – die Lehrkraft hört deine Aufnahme.</p>';
+  $('recOut').innerHTML = `<audio controls src="${blobUrl}"></audio><p class="msg ok" lang="de" dir="ltr">Gespeichert ✓ Hör dir deine Aufnahme noch einmal an.</p>`;
 }
 
-/* ---------- Schreiben (Text an die Lehrkraft, ohne Punkte) ---------- */
+/* ---------- Schreiben mit KI-Korrektur (ohne Note, höchstens 3 Korrekturen) ---------- */
+const KI_MAX = 3, KI_ZEICHEN = 600;
 const draftKey = () => `sw-draft:${me.id}:${cur.hw.id}`;
+const korrigiert = () => cur.subs.filter(x => x.kind === 'text' && x.ki && !x.ki.wartet && x.ki.ok !== false);
+const kiBenutzt = () => cur.subs.filter(x => x.kind === 'text' && x.ki).length;
 function wChecks(m, txt){
-  const low = (txt || '').toLowerCase();
-  return (m.checks || []).map(c => ({ label: c.label, ok: c.any.some(w => low.includes(w.toLowerCase())) }));
+  const low = ' ' + (txt || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+  const hat = w => new RegExp('(^|[^a-zäöüß])' + w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-zäöüß])').test(low);
+  return (m.checks || []).map(c => ({ label: c.label, kurz: c.kurz || c.label, ok: c.any.some(hat) }));
 }
 function wList(m, txt){
-  return wChecks(m, txt).map(c => `<li class="${c.ok ? 'ok' : ''}">${c.ok ? ICON.check : '<i></i>'}${esc(c.label)}</li>`).join('');
+  const c = wChecks(m, txt), fehlt = c.filter(x => !x.ok);
+  return `<ul class="wcheck">${c.map(x => `<li class="${x.ok ? 'ok' : ''}">${x.ok ? ICON.check : '<i></i>'}${esc(x.label)}</li>`).join('')}</ul>
+    ${fehlt.length ? `<p class="small wfehlt">Es fehlt noch: ${fehlt.map(x => esc(x.kurz)).join(' · ')}</p>` : ''}`;
+}
+// Wort-Vergleich: Änderungen im korrigierten Text markieren
+function diffMark(a, b){
+  const A = (a || '').split(/(\s+)/), B = (b || '').split(/(\s+)/), n = A.length, m = B.length;
+  const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, out = '';
+  while (j < m){
+    if (i < n && A[i] === B[j]){ out += esc(B[j]); i++; j++; }
+    else if (i < n && L[i + 1][j] >= L[i][j + 1]) i++;
+    else { out += /^\s+$/.test(B[j]) ? B[j] : `<mark class="chg">${esc(B[j])}</mark>`; j++; }
+  }
+  return out;
+}
+function kiHtml(ki, text){
+  if (!ki || ki.wartet) return '';
+  if (ki.ok === false) return `<div class="ki ki-bad"><p>${esc(ki.lob || 'Bitte schreib 3 bis 5 Sätze auf Deutsch über dich.')}</p></div>`;
+  const f = ki.fehler || [];
+  let h = `<div class="ki">`;
+  if (ki.einfach) h += `<p class="ki-einfach">Heute gibt es nur eine einfache Korrektur.</p>`;
+  else if (ki.lob) h += `<p class="ki-lob"><b>Das ist gut:</b> ${esc(ki.lob)}</p>`;
+  if (!f.length) h += `<p class="ki-super">${ICON.check} Super! Dein Text ist richtig.</p>`;
+  else h += `<ol class="ki-f">${f.map(x => `<li><p class="ki-fx"><s>${esc(x.original)}</s> <span aria-hidden="true">→</span> <b>${esc(x.korrektur)}</b></p>
+      ${x.erklaerung_de ? `<p class="ki-de">${esc(x.erklaerung_de)}</p>` : ''}${x.erklaerung_darija ? `<p class="ki-dj" dir="rtl" lang="ar">${esc(x.erklaerung_darija)}</p>` : ''}</li>`).join('')}</ol>
+    <p class="ki-t-h">Dein Text, korrigiert:</p><p class="ki-t">${diffMark(text, ki.korrigierter_text)}</p>`;
+  return h + `</div>`;
 }
 function write(t){
-  const m = t.media || {}, was = lastText();
+  const m = t.media || {}, was = lastText(), ro = !!cur.closed;
   let draft = was; try { draft = localStorage.getItem(draftKey()) ?? was; } catch(e){}
-  const ro = !!cur.closed;
+  const txt = ro ? was : draft || '';
+  const letzte = cur.subs.filter(x => x.kind === 'text' && x.ki && !x.ki.wartet).pop();
+  const used = kiBenutzt(), rest = Math.max(0, KI_MAX - used), alle = wChecks(m, txt).every(c => c.ok);
   return `<div class="write" dir="ltr" lang="de">${imgTag(t.image, 'teil-img')}
     <p class="q-t">${esc(m.task || '')}</p>${helpChips(m.help)}
-    <textarea id="wtxt" rows="6" maxlength="2000" lang="de" spellcheck="false" ${ro ? 'disabled' : ''} placeholder="Hallo! Ich heiße …">${esc(ro ? was : draft || '')}</textarea>
-    <ul class="wcheck" id="wcheck">${wList(m, ro ? was : draft)}</ul>
-    ${ro ? '' : `<button class="btn btn-red" type="button" data-act="wsend" id="wsend">${was ? 'Nochmal senden' : 'Senden'}</button>`}
-    <div id="wOut">${was ? `<p class="msg ok">Gesendet ✓ ${esc(m.note || '')}</p>` : ''}</div>
-    ${was && m.muster ? `<details class="muster"><summary>Mustertext anzeigen</summary><p>${esc(m.muster)}</p></details>` : ''}</div>`;
+    <textarea id="wtxt" rows="6" maxlength="${KI_ZEICHEN}" lang="de" spellcheck="false" ${ro ? 'disabled' : ''} placeholder="Hallo! Ich heiße …">${esc(txt)}</textarea>
+    <p class="wzahl small" id="wzahl">${txt.length} / ${KI_ZEICHEN}</p>
+    <div id="wcheck">${wList(m, txt)}</div>
+    ${ro ? '' : rest ? `<button class="btn btn-red" type="button" data-act="wsend" id="wsend" ${alle ? '' : 'disabled'}>Korrigieren lassen</button>
+        <p class="small">${rest === KI_MAX ? `Du kannst deinen Text ${KI_MAX}-mal korrigieren lassen.` : `Noch ${rest} ${rest > 1 ? 'Korrekturen' : 'Korrektur'}.`}</p>`
+      : `<p class="msg bad">Du hast alle Korrekturen benutzt.</p>`}
+    <div id="wOut">${letzte ? kiHtml(letzte.ki, letzte.body) : ''}</div>
+    ${korrigiert().length && m.muster ? `<details class="muster"><summary>Vergleiche mit dem Muster</summary><p>${esc(m.muster)}</p></details>` : ''}</div>`;
 }
+const KI_AUS = '<p class="msg bad">Die Korrektur geht gerade nicht. Dein Text ist gespeichert. Versuch es später noch einmal.</p>';
 async function wsend(){
-  const t = cur.S[cur.i].t, txt = $('wtxt').value.trim(), btn = $('wsend');
-  if (txt.length < 10){ $('wOut').innerHTML = '<p class="msg bad">Schreib bitte 3 bis 5 Sätze. / كتب 3 حتى 5 جمل.</p>'; return; }
-  btn.disabled = true;
-  const row = { homework_id: cur.hw.id, kind: 'text', slot: 'text', body: txt };
-  const { error } = await sb.from('submissions').insert(row);
-  btn.disabled = false;
-  if (error){ $('wOut').innerHTML = '<p class="msg bad">ما تصيفطش. عاود جرّب.</p>'; return; }
-  cur.subs.push({ ...row, created_at: new Date().toISOString() });
-  try { localStorage.removeItem(draftKey()); } catch(e){}
-  draw();
+  const t = cur.S[cur.i].t, m = t.media || {}, txt = $('wtxt').value.trim(), btn = $('wsend');
+  if (txt.length < 10 || !wChecks(m, txt).every(c => c.ok)) return;
+  btn.disabled = true; $('wtxt').disabled = true;
+  $('wOut').innerHTML = '<p class="ki-wait" role="status">Die KI liest deinen Text …</p>';
+  const row = { homework_id: cur.hw.id, kind: 'text', slot: 'text', body: txt.slice(0, KI_ZEICHEN) };
+  const ins = await sb.from('submissions').insert(row).select('id').single();
+  if (ins.error){ btn.disabled = false; $('wtxt').disabled = false; $('wOut').innerHTML = '<p class="msg bad">Dein Text ist nicht gespeichert. Bitte nochmal versuchen. / ما تحفظش، عاود جرّب.</p>'; return; }
+  const sub = { ...row, id: ins.data.id, ki: null, created_at: new Date().toISOString() };
+  cur.subs.push(sub);
+  try { localStorage.setItem(draftKey(), txt); } catch(e){}
+  const { data, error } = await sb.functions.invoke('korrigiere-text', { body: { submission_id: sub.id } });
+  if (error){
+    const st = error.context && error.context.status;
+    if (st === 429){ cur.subs.filter(x => x.kind === 'text' && !x.ki).forEach(x => x.ki = { wartet: true }); }
+    draw(); if (st !== 429 && $('wOut')) $('wOut').innerHTML = KI_AUS; return;
+  }
+  sub.ki = data; draw();
+  const o = $('wOut'); if (o) o.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 
 /* ---------- صفحة الأستاذ ---------- */
@@ -876,7 +931,7 @@ async function drawLehrer(){
     sb.from('homeworks').select('id, week, title, day, teile, due_at').order('week').order('sort'),
     sb.from('questions').select('id, homework_id, teil'),
     sb.from('answers').select('user_id, homework_id, teil, best_points, first_points, updated_at'),
-    sb.from('submissions').select('user_id, homework_id, path, created_at, kind, slot, body').order('created_at', { ascending: false }),
+    sb.from('submissions').select('user_id, homework_id, path, created_at, kind, slot, body, ki').order('created_at', { ascending: false }),
     sb.from('hw_closed').select('user_id, homework_id, closed_at'),
     hwStates()
   ]);
@@ -909,7 +964,7 @@ async function drawLehrer(){
         <td class="num">${mine.length ? fmt(sum('first_points')) : '–'}</td>
         <td class="num">${last ? esc(new Date(last).toLocaleString('fr-MA', { dateStyle: 'short', timeStyle: 'short' })) : '–'}</td>
         <td class="abg">${latest.length ? latest.map(({ d, x }) => x.kind === 'text'
-            ? `<details><summary>${esc(d.label)} ✓</summary><p class="txtsub">${esc(x.body)}</p></details>`
+            ? `<details><summary>${esc(d.label)} ✓ (${mineSubs.filter(y => y.kind === 'text').length})</summary><p class="txtsub" lang="de" dir="ltr">${esc(x.body)}</p><div lang="de" dir="ltr">${kiHtml(x.ki, x.body)}</div></details>`
             : `<div><span class="small">${esc(d.label)}${x.body ? ' · ' + esc(x.body) : ''}</span>${urls[x.path] ? `<audio controls preload="none" src="${esc(urls[x.path])}"></audio>` : ' ✓'}</div>`).join('') : '–'}</td>
         <td>${cl ? `<span class="sent">✓ ${esc(fmtDate(cl.closed_at))}</span>` : late ? '<span class="late-t">انتهى الوقت</span>' : '<span class="small">لم يسلّم بعد</span>'}
           ${cl || late ? `<br><button type="button" class="linkbtn" data-reopen="${esc(s.id)}" data-hw="${esc(h.id)}" data-name="${esc(s.full_name)}">فتح من جديد</button>` : ''}</td></tr>`;
@@ -927,7 +982,7 @@ async function drawLehrer(){
   const lbl = s => s.kind === 'text' ? 'Text' : s.slot === 'r2' ? 'Aufnahme 2' : 'Aufnahme' + (s.slot === 'r1' ? ' 1' : '');
   $('subs').innerHTML = subs && subs.length ? `<table class="tbl"><thead><tr><th>الطالب</th><th>الواجب</th><th>النوع</th><th>التاريخ</th><th>المحتوى</th></tr></thead><tbody>
     ${subs.map(s => `<tr><td>${esc(((profs || []).find(p => p.id === s.user_id) || {}).full_name || '')}</td><td lang="de">${esc(s.homework_id)}</td><td lang="de">${esc(lbl(s))}${s.kind !== 'text' && s.body ? ' · ' + esc(s.body) : ''}</td><td class="num">${esc(new Date(s.created_at).toLocaleString('fr-MA', { dateStyle: 'short', timeStyle: 'short' }))}</td>
-      <td>${s.kind === 'text' ? `<p class="txtsub" lang="de" dir="ltr">${esc(s.body)}</p>` : urls[s.path] ? `<audio controls preload="none" src="${esc(urls[s.path])}"></audio>` : '–'}</td></tr>`).join('')}
+      <td>${s.kind === 'text' ? `<p class="txtsub" lang="de" dir="ltr">${esc(s.body)}</p>${s.ki && !s.ki.wartet ? `<details class="ki-l"><summary>KI-Korrektur${s.ki.anbieter === 'languagetool' ? ' (einfach)' : ''}</summary><div lang="de" dir="ltr">${kiHtml(s.ki, s.body)}</div></details>` : '<span class="small">ohne KI-Korrektur</span>'}` : urls[s.path] ? `<audio controls preload="none" src="${esc(urls[s.path])}"></audio>` : '–'}</td></tr>`).join('')}
   </tbody></table>` : '<p class="small">لا توجد تسجيلات أو نصوص بعد.</p>';
   show('lehrer');
 }
@@ -985,7 +1040,11 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.classList.contains('txt')) setAns(el.dataset.q, el.value);
-  if (el.id === 'wtxt'){ $('wcheck').innerHTML = wList(cur.S[cur.i].t.media, el.value); try { localStorage.setItem(draftKey(), el.value); } catch(x){} }
+  if (el.id === 'wtxt'){
+    const m = cur.S[cur.i].t.media; $('wcheck').innerHTML = wList(m, el.value); $('wzahl').textContent = el.value.length + ' / ' + KI_ZEICHEN;
+    const b = $('wsend'); if (b) b.disabled = !wChecks(m, el.value).every(c => c.ok) || el.value.trim().length < 10;
+    try { localStorage.setItem(draftKey(), el.value); } catch(x){}
+  }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('vmodal')) return vidClose();

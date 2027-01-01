@@ -91,3 +91,9 @@ python3 tools/lektion.py HA2
 - Fragen des Video-Teils bekommen `data.uebung` (1, 2, …). Ohne `uebungen` = eine Übung.
 - Ablauf: Startbildschirm mit Video → „Los geht’s“ → Übung k von n (Video bleibt oben stehen, Aufgabe fett, „Frage i / n“) → „Du hast x von y Punkten.“ + „Übung wiederholen“.
 - `data.alles: true` bei `order`: 1 Punkt nur, wenn die ganze Reihenfolge stimmt.
+
+## KI-Korrektur (Schreiben)
+- Edge Function `supabase/functions/korrigiere-text` (Deploy über die Management-API, `verify_jwt=false`, die Funktion prüft den Login selbst).
+- Secrets in Supabase: `GEMINI_API_KEY` (aus Google AI Studio, ohne Billing), `KI_ANBIETER` = `gemini` oder `languagetool`, optional `GEMINI_MODELL`.
+- Ersatz ohne Schlüssel: LanguageTool (öffentliche API). Höchstens 3 Korrekturen pro Schüler und Aufgabe, Text höchstens 600 Zeichen.
+- Texte und KI-Antworten stehen in `submissions` (Spalte `ki`), die Lehrkraft-Ansicht zeigt sie.
