@@ -197,7 +197,7 @@ begin
   if exists (select 1 from profiles where id = auth.uid() and must_change_password) then
     raise exception 'password change required';
   end if;
-  select qs.id, qs.homework_id, qs.teil, qs.type, qk.answer, qk.after into q
+  select qs.id, qs.homework_id, qs.teil, qs.type, qs.data, qk.answer, qk.after into q
     from questions qs join question_keys qk on qk.question_id = qs.id
     join homeworks h on h.id = qs.homework_id
    where qs.id = p_question and (h.published or is_teacher());
@@ -219,6 +219,8 @@ begin
       end loop;
     end if;
     pts := round(ok::numeric / n, 4);
+    -- „alles oder nichts“ (z. B. Video-Übung „Was passiert zuerst?“): 1 Punkt nur, wenn alles stimmt
+    if coalesce((q.data ->> 'alles')::boolean, false) then pts := case when ok = n then 1 else 0 end; end if;
   end if;
 
   insert into answers as a (user_id, question_id, homework_id, teil, answer, points, best_points, first_points)

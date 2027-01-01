@@ -178,7 +178,7 @@ def build(folder):
         if d.get('audio'): files.add(('audio', d['audio'] + '.mp3'))
         for c in d.get('cards', []):
             if c.get('audio'): files.add(('audio', c['audio'] + '.mp3'))
-            else: ohne_ton.append(f"{r['id']}: Satz „{c['text']}“")
+            elif 'uebung' not in d: ohne_ton.append(f"{r['id']}: Satz „{c['text']}“")   # Video-Übungen: Sätze bewusst ohne Ton
         a = keys[r['id']]['after']
         if a and a.get('audio'): files.add(('audio', a['audio'] + '.mp3'))
     for t in teile:

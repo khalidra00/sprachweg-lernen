@@ -374,7 +374,15 @@ async function openHw(id){
     if (m.type === 'speak') speakItems(t).forEach((it, k, all) => S.push({ kind: 'speak', t, it, k, n: all.length }));
     else if (m.type === 'write') S.push({ kind: 'write', t });
     else if (m.type || (t.image && qn.length)) S.push({ kind: 'intro', t });
-    qn.forEach((q, k) => S.push({ kind: 'q', t, q, k, n: qn.length }));
+    if (m.type === 'video' && qn.length){
+      // DW-Stil: Übung 1 … n, eine Frage pro Bildschirm, am Ende jeder Übung die Punkte
+      const ue = uebungen(t);
+      ue.forEach((u, ui) => {
+        const uq = qn.filter(q => ((q.data || {}).uebung || 1) === ui + 1);
+        uq.forEach((q, k) => S.push({ kind: 'q', t, q, k, n: uq.length, u, ui, un: ue.length }));
+        if (uq.length) S.push({ kind: 'uend', t, u, ui, un: ue.length, uq });
+      });
+    } else qn.forEach((q, k) => S.push({ kind: 'q', t, q, k, n: qn.length }));
   });
   S.push({ kind: 'result' });
   cur.S = S;
@@ -388,6 +396,35 @@ async function openHw(id){
   $('hwMeta').innerHTML = `<span lang="de" dir="ltr">${esc(hw.subtitle)}</span>` + dueTag(cur);
   show('hw'); draw();
 }
+/* ---------- Video-Übungen (gilt für alle Hausaufgaben) ---------- */
+function uebungen(t){
+  const m = t.media || {};
+  return m.uebungen && m.uebungen.length ? m.uebungen : [{ de: '', aufgabe: 'Sieh dir das Video an. Beantworte dann die Fragen.' }];
+}
+const lastPts = q => { const s = cur.st[q.id]; return s ? (s.res ? s.res.points : s.saved ? s.saved.points : 0) : 0; };
+function uend(s){
+  const y = s.uq.length, x = s.uq.reduce((a, q) => a + lastPts(q), 0), b = s.uq.reduce((a, q) => a + (bestOf(q.id) || 0), 0);
+  const open = s.uq.filter(q => bestOf(q.id) === null).length;
+  return `<div class="uend" lang="de" dir="ltr">
+    <p class="uend-x">${open ? `Noch ${open} ${open > 1 ? 'Fragen' : 'Frage'} offen.` : `Du hast ${fmt(x)} von ${y} ${y > 1 ? 'Punkten' : 'Punkt'}.`}</p>
+    ${!open && b > x ? `<p class="small">Gespeichert ist deine beste Punktzahl: ${fmt(b)} von ${y}.</p>` : ''}
+    ${cur.closed ? '' : `<button class="btn btn-line" type="button" data-act="ueretry">${ICON.replay}Übung wiederholen</button>`}</div>`;
+}
+function ueRetry(){
+  const s = cur.S[cur.i]; if (cur.closed) return;
+  s.uq.forEach(q => { const st = cur.st[q.id]; if (!st) return; delete st.res; st.ans = q.type === 'order' ? q.data.cards.map(() => null) : null; });
+  cur.i = cur.S.findIndex(x => x.kind === 'q' && x.q === s.uq[0]); draw(); $('v-hw').scrollIntoView();
+}
+// „Video noch einmal“: Fenster über der Frage, ✕ schließt (Video stoppt)
+function vidOpen(){
+  const m = cur.S[cur.i].t.media; vidClose();
+  const d = document.createElement('div'); d.className = 'vmodal'; d.id = 'vmodal'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', 'Video');
+  d.innerHTML = `<div class="vmodal-box"><button type="button" class="vmodal-x" data-act="vclose" aria-label="Schließen">${ICON.cross}</button>
+    <div class="yt-wrap"><iframe class="yt-frame" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(m.youtube)}?rel=0&playsinline=1&autoplay=1" title="${esc(m.title || 'Video')}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div></div>`;
+  document.body.appendChild(d); document.body.classList.add('noscroll'); d.querySelector('.vmodal-x').focus();
+}
+function vidClose(){ const d = $('vmodal'); if (d){ d.remove(); document.body.classList.remove('noscroll'); } }
+
 /* ---------- Abgaben ohne Punkte: Aufnahmen (speak) und Text (write) ---------- */
 function speakItems(t){
   const m = t.media || {};
@@ -404,14 +441,11 @@ function deliverables(teile){            // [{t, slot, label}]
 }
 const sent = slot => cur.subs.some(x => x.slot === slot);
 const lastText = () => { const t = cur.subs.filter(x => x.kind === 'text'); return t.length ? t[t.length - 1].body : ''; };
-const seenKey = t => `sw-seen:${me.id}:${cur.hw.id}:${t.n}`;
-const seen = t => { try { return localStorage.getItem(seenKey(t)) === '1'; } catch(e){ return false; } };
 function teilDone(t){
   const qn = cur.qs.filter(q => q.teil === t.n), m = t.media || {};
   if (qn.length) return qn.every(q => bestOf(q.id) !== null);
   if (m.type === 'speak') return speakItems(t).every(it => sent(it.slot));
   if (m.type === 'write') return sent('text');
-  if (m.type === 'video') return seen(t);
   return false;
 }
 const done = () => cur.qs.filter(q => cur.st[q.id] && (cur.st[q.id].res || cur.st[q.id].saved)).length;
@@ -433,8 +467,11 @@ function drawSteps(){
 function head(s){
   const t = s.t, total = cur.qs.length, d = done();
   return `<div class="prog" dir="ltr"><div class="prog-bar"><i style="width:${d / total * 100}%"></i></div><span lang="de">${d} / ${total}</span></div>
-    <div class="teil-h" dir="ltr"><h2 lang="de">Teil ${t.n} – ${esc(t.de)}</h2>${s.kind === 'q' ? `<span class="pts" lang="de">Frage ${s.k + 1} von ${s.n}</span>` : s.kind === 'speak' && s.n > 1 ? `<span class="pts" lang="de">Aufnahme ${s.k + 1} von ${s.n}</span>` : ''}</div>
-    ${t.hilfe ? `<details class="hilfe" ${(s.kind !== 'q' && s.kind !== 'speak') || !s.k ? 'open' : ''}><summary>شرح بالدارجة</summary><p>${bidi(t.hilfe)}</p></details>` : ''}`;
+    <div class="teil-h" dir="ltr"><h2 lang="de">Teil ${t.n} – ${esc(t.de)}</h2>${s.u ? '' : s.kind === 'q' ? `<span class="pts" lang="de">Frage ${s.k + 1} von ${s.n}</span>` : s.kind === 'speak' && s.n > 1 ? `<span class="pts" lang="de">Aufnahme ${s.k + 1} von ${s.n}</span>` : ''}</div>
+    ${s.u ? `<div class="ueb" lang="de" dir="ltr"><div class="ueb-top"><span class="ueb-n">Übung ${s.ui + 1} von ${s.un}${s.u.de ? ' · ' + esc(s.u.de) : ''}</span>
+        <button type="button" class="btn-vid" data-act="vid">${ICON.play}Video noch einmal</button></div>
+        <p class="ueb-a"><b>${esc(s.u.aufgabe || '')}</b></p>${s.kind === 'q' ? `<span class="ueb-f">Frage ${s.k + 1} / ${s.n}</span>` : ''}</div>` : ''}
+    ${(s.u && s.u.hilfe) || t.hilfe ? `<details class="hilfe" ${(s.kind !== 'q' && s.kind !== 'speak' && s.kind !== 'uend') || !s.k ? 'open' : ''}><summary>شرح بالدارجة</summary><p>${bidi((s.u && s.u.hilfe) || t.hilfe)}</p></details>` : ''}`;
 }
 function nav(s, mid){
   const prev = cur.i > 0, nextLabel = cur.S[cur.i + 1] && cur.S[cur.i + 1].kind === 'result' ? 'Ergebnis' : 'Weiter';
@@ -447,17 +484,17 @@ function nav(s, mid){
 // Video bleibt über allen Fragen des Teils stehen (wird beim Weiterblättern nicht neu geladen)
 function drawVideo(s){
   const v = $('vid'), m = s.t && s.t.media;
-  if (m && m.type === 'video' && m.youtube){
+  if (s.kind === 'intro' && m && m.type === 'video' && m.youtube){
     if (v.dataset.yt !== m.youtube){
       v.innerHTML = `<div class="yt-wrap"><iframe class="yt-frame" src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(m.youtube)}?rel=0&playsinline=1" title="${esc(m.title || 'Video')}" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
-        <p class="note" lang="de" dir="ltr">${esc(m.title || '')}</p>`;
+        <p class="note" lang="de" dir="ltr">${esc(m.credit || m.title || '')}</p>`;
       v.dataset.yt = m.youtube;
     }
     v.classList.remove('hidden');
   } else if (v.dataset.yt){ v.innerHTML = ''; delete v.dataset.yt; v.classList.add('hidden'); }
 }
 function draw(){
-  stopAudio();
+  stopAudio(); vidClose();
   const s = cur.S[cur.i], box = $('teil');
   drawVideo(s);
   drawSteps();
@@ -467,6 +504,7 @@ function draw(){
   if (s.kind === 'speak') h += speak(s.t, s.it) + nav(s);
   if (s.kind === 'write') h += write(s.t) + nav(s);
   if (s.kind === 'q') h += question(s);
+  if (s.kind === 'uend') h += uend(s) + nav(s);
   box.innerHTML = h;
 }
 
@@ -483,10 +521,10 @@ function intro(t){
       }).join('')}</div></div>`;
   }
   if (t.image) h += imgTag(t.image, 'teil-img');
-  if (m.type === 'video' && cur.qs.some(q => q.teil === t.n)) h += `<p class="note" lang="de" dir="ltr">Sieh dir das Video oben an und beantworte dann die Fragen.</p>`;
-  else if (m.type === 'video'){
-    h += `<div class="seen" lang="de" dir="ltr"><p>${esc(m.task || 'Schau das Video.')}${m.optional ? ' <span class="tag">freiwillig · ohne Punkte</span>' : ''}</p>
-      ${seen(t) ? `<p class="msg ok">${ICON.check} Video gesehen</p>` : `<button type="button" class="btn btn-line" data-act="seen">${ICON.check}Ich habe das Video gesehen</button>`}</div>`;
+  if (m.type === 'video' && cur.qs.some(q => q.teil === t.n)){
+    const k = cur.S.indexOf(cur.S.find(x => x.kind === 'q' && x.t === t));
+    h += `<div class="vstart" lang="de" dir="ltr"><p>${esc(m.start || 'Sieh dir das Video an. Dann mach die Übungen.')}</p>
+      <button class="btn btn-red" type="button" data-go="${k}">Los geht’s<svg aria-hidden="true"><use href="#arrow"/></svg></button></div>`;
   }
   if (m.type === 'alphabet'){
     h += `<div class="media"><h3 lang="de">Das Alphabet</h3>${player(m.audio, 'Das Alphabet A–Z, Ä Ö Ü ß')}
@@ -501,13 +539,14 @@ function question(s){
   let h = `<div class="q ${r ? (r.points >= 1 ? 'ok' : 'bad') : ''}" dir="ltr">`;
   h += imgTag(d.image);
   if (d.audio && aud(d.audio)) h += `<div class="audio-q">${d.icon ? `<span class="qicon" title="${d.icon === 'pen' ? 'Diktat' : 'Hören'}">${ICON[d.icon]}</span>` : ''}${player(d.audio, d.icon === 'pen' ? 'Diktat' : 'Hör zu')}</div>`;
-  h += `<p class="q-t" lang="de">${rich(q.prompt)}</p>`;
+  if (q.prompt) h += `<p class="q-t" lang="de">${rich(q.prompt)}</p>`;
   if (d.darija) h += `<details class="dj" dir="rtl" ${djOpen ? 'open' : ''}><summary>ترجمة بالدارجة</summary><p>${bidi(d.darija)}</p></details>`;
   if (q.type === 'mc'){
     h += `<div class="opts" role="radiogroup" lang="de">` + d.options.map((o, k) => {
       const mark = r ? (o === r.right ? 'is-right' : (o === a ? 'is-wrong' : '')) : '';
       const icon = d.flags && d.flags[o] ? `<img class="flag" src="img/flags/${esc(d.flags[o])}.svg" alt="" width="40" height="30">` : formalIcon(o);
-      return `<label class="opt ${mark} ${d.flags ? 'opt-flag' : ''}"><input type="radio" name="${esc(q.id)}" value="${k}" ${a === o ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${icon}${esc(o)}</span></label>`;
+      const sym = mark === 'is-right' ? `<i class="opt-s">${ICON.check}</i>` : mark === 'is-wrong' ? `<i class="opt-s">${ICON.cross}</i>` : '';
+      return `<label class="opt ${mark} ${d.flags ? 'opt-flag' : ''}"><input type="radio" name="${esc(q.id)}" value="${k}" ${a === o ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${icon}${esc(o)}${sym}</span></label>`;
     }).join('') + `</div>`;
   }
   if (q.type === 'text'){
@@ -528,10 +567,11 @@ function question(s){
   if (r){
     let t;
     if (r.points >= 1) t = `<b>${ICON.check} Richtig!</b>`;
+    else if (q.type === 'order' && d.alles) t = `<b>${ICON.cross} Leider falsch.</b> Richtig ist die Reihenfolge unten.`;
     else if (q.type === 'order') t = `<b>${ICON.cross} ${fmt(r.points * d.cards.length)} von ${d.cards.length} Plätzen richtig.</b> Die richtige Reihenfolge steht unten.`;
     else if (q.type === 'match') t = `<b>${ICON.cross} ${fmt(r.points * d.rows.length)} von ${d.rows.length} richtig.</b> Lösung: ${d.rows.map((row, k) => `<span>${row.text ? esc(row.text) + ' → ' : (k + 1) + '. '}${esc(r.right[k])}</span>`).join(' · ')}`;
     else if (q.type === 'multi') t = `<b>${ICON.cross} ${fmt(r.points * d.fields.length)} von ${d.fields.length} richtig.</b> Lösung: ${d.fields.map((f, k) => `<span>${esc(f.label)} ${esc(r.right[k])}</span>`).join(' · ')}`;
-    else t = `<b>${ICON.cross} Leider falsch.</b> Lösung: <span>${esc(r.right)}</span>`;
+    else t = `<b>${ICON.cross} Leider falsch.</b> Richtig ist: <span>${esc(r.right)}</span>`;
     const ex = r.after ? [r.after.text, r.points < 1 ? r.after.wrong : ''].filter(Boolean) : [];
     h += `<div class="mark" lang="de" dir="ltr" role="status">${t}${ex.map(x => `<span class="mark-x">${esc(x)}</span>`).join('')}</div>`;
     if (r.after && r.after.dialog){
@@ -894,6 +934,7 @@ async function drawLehrer(){
 
 /* ---------- الأحداث ---------- */
 document.addEventListener('click', e => {
+  if (e.target.id === 'vmodal') return vidClose();       // Klick neben das Video schließt das Fenster
   const el = e.target.closest('button, .pl-bar');
   if (!el) return;
   const box = el.closest('.pl');
@@ -916,7 +957,9 @@ document.addEventListener('click', e => {
   if (el.id === 'recAgain'){ pending = null; $('recOut').innerHTML = ''; return toggleRec(); }
   if (el.dataset.choose){ chosen[cur.S[cur.i].it.slot] = el.dataset.choose; document.querySelectorAll('.choose-c').forEach(b => { const on = b.dataset.choose === el.dataset.choose; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); return; }
   if (el.dataset.act === 'wsend') return wsend();
-  if (el.dataset.act === 'seen'){ try { localStorage.setItem(seenKey(cur.S[cur.i].t), '1'); } catch(x){} draw(); return; }
+  if (el.dataset.act === 'ueretry') return ueRetry();
+  if (el.dataset.act === 'vid') return vidOpen();
+  if (el.dataset.act === 'vclose') return vidClose();
   if (el.dataset.mrow !== undefined) return matchPick(+el.dataset.mrow);
   if (el.dataset.mch !== undefined) return matchPut(+el.dataset.mch);
   if (el.dataset.mclear !== undefined) return matchClear(+el.dataset.mclear);
@@ -945,6 +988,7 @@ document.addEventListener('input', e => {
   if (el.id === 'wtxt'){ $('wcheck').innerHTML = wList(cur.S[cur.i].t.media, el.value); try { localStorage.setItem(draftKey(), el.value); } catch(x){} }
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('vmodal')) return vidClose();
   if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('txt')){ const b = document.querySelector('[data-act="check"]'); if (b && !b.disabled) check(); }
 });
 

@@ -85,3 +85,9 @@ python3 tools/lektion.py HA2
 - **Schreiben:** `media.type = "write"` (Text an die Lehrkraft, Häkchen-Prüfung, Mustertext nach dem Senden).
 - **Mehrere Aufnahmen:** `media.type = "speak"` mit `items: [{slot, de, help, min, max, choose}]`.
 - **Unveröffentlicht testen:** `"veroeffentlicht": false` → nur die Lehrkraft sieht die Hausaufgabe (mit Hinweis „مسودة“).
+
+## Video-Übungen (Regel für alle Hausaufgaben)
+- Video-Teil: `media = {type:"video", youtube, credit, start, uebungen:[{de, aufgabe, hilfe}]}`.
+- Fragen des Video-Teils bekommen `data.uebung` (1, 2, …). Ohne `uebungen` = eine Übung.
+- Ablauf: Startbildschirm mit Video → „Los geht’s“ → Übung k von n (Aufgabe fett, „Frage i / n“, „Video noch einmal“) → „Du hast x von y Punkten.“ + „Übung wiederholen“.
+- `data.alles: true` bei `order`: 1 Punkt nur, wenn die ganze Reihenfolge stimmt.
