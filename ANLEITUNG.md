@@ -97,3 +97,4 @@ python3 tools/lektion.py HA2
 - Secrets in Supabase: `GEMINI_API_KEY` (aus Google AI Studio, ohne Billing; Groß-/Kleinschreibung egal), `KI_ANBIETER` = `gemini` oder `languagetool`, optional `GEMINI_MODELL` (Standard: gemini-3.1-flash-lite; bei Überlastung werden andere Flash-Modelle probiert). Diagnose für Lehrkräfte: `{"diagnose":true}`.
 - Ersatz ohne Schlüssel: LanguageTool (öffentliche API). Höchstens 3 Korrekturen pro Schüler und Aufgabe, Text höchstens 600 Zeichen.
 - Texte und KI-Antworten stehen in `submissions` (Spalte `ki`), die Lehrkraft-Ansicht zeigt sie.
+- Nach jeder Änderung an CSS/JS: `tools/version.sh` ausführen (Cache der Handys umgehen).
