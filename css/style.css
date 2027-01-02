@@ -464,3 +464,4 @@ body.noscroll{overflow:hidden}
 mark.chg{background:var(--ok-bg);color:var(--ok);font-weight:700;border-radius:4px;padding:0 3px}
 .ki-bad p{color:var(--bad);font-weight:700;margin:0}
 .ki-l summary{cursor:pointer;font-weight:700;font-size:.9rem}
+.ki-lob-dj{color:var(--ok);margin-top:-4px}

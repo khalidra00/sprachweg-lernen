@@ -865,7 +865,7 @@ function kiHtml(ki, text){
   const f = ki.fehler || [];
   let h = `<div class="ki">`;
   if (ki.einfach) h += `<p class="ki-einfach">Heute gibt es nur eine einfache Korrektur.</p>`;
-  else if (ki.lob) h += `<p class="ki-lob"><b>Das ist gut:</b> ${esc(ki.lob)}</p>`;
+  else if (ki.lob) h += `<p class="ki-lob"><b>Das ist gut:</b> ${esc(ki.lob)}</p>${ki.lob_darija ? `<p class="ki-dj ki-lob-dj" dir="rtl" lang="ar">${esc(ki.lob_darija)}</p>` : ''}`;
   if (!f.length) h += `<p class="ki-super">${ICON.check} Super! Dein Text ist richtig.</p>`;
   else h += `<ol class="ki-f">${f.map(x => `<li><p class="ki-fx"><s>${esc(x.original)}</s> <span aria-hidden="true">→</span> <b>${esc(x.korrektur)}</b></p>
       ${x.erklaerung_de ? `<p class="ki-de">${esc(x.erklaerung_de)}</p>` : ''}${x.erklaerung_darija ? `<p class="ki-dj" dir="rtl" lang="ar">${esc(x.erklaerung_darija)}</p>` : ''}</li>`).join('')}</ol>
