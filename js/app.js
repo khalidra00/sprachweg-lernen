@@ -844,7 +844,7 @@ function wChecks(m, txt){
 function wList(m, txt){
   const c = wChecks(m, txt), fehlt = c.filter(x => !x.ok);
   return `<ul class="wcheck">${c.map(x => `<li class="${x.ok ? 'ok' : ''}">${x.ok ? ICON.check : '<i></i>'}${esc(x.label)}</li>`).join('')}</ul>
-    ${fehlt.length ? `<p class="small wfehlt">Es fehlt noch: ${fehlt.map(x => esc(x.kurz)).join(' · ')}</p>` : ''}`;
+`;
 }
 // Wort-Vergleich: Änderungen im korrigierten Text markieren
 function diffMark(a, b){
@@ -877,7 +877,7 @@ function write(t){
   let draft = was; try { draft = localStorage.getItem(draftKey()) ?? was; } catch(e){}
   const txt = ro ? was : draft || '';
   const letzte = cur.subs.filter(x => x.kind === 'text' && x.ki && !x.ki.wartet).pop();
-  const used = kiBenutzt(), rest = Math.max(0, KI_MAX - used), alle = wChecks(m, txt).every(c => c.ok);
+  const used = kiBenutzt(), rest = Math.max(0, KI_MAX - used), alle = txt.trim().length > 0;   // Korrektur immer möglich, egal was geschrieben wurde
   return `<div class="write" dir="ltr" lang="de">${imgTag(t.image, 'teil-img')}
     <p class="q-t">${esc(m.task || '')}</p>${helpChips(m.help)}
     <textarea id="wtxt" rows="6" maxlength="${KI_ZEICHEN}" lang="de" spellcheck="false" ${ro ? 'disabled' : ''} placeholder="Hallo! Ich heiße …">${esc(txt)}</textarea>
@@ -892,7 +892,7 @@ function write(t){
 const KI_AUS = '<p class="msg bad">Die Korrektur geht gerade nicht. Dein Text ist gespeichert. Versuch es später noch einmal.</p>';
 async function wsend(){
   const t = cur.S[cur.i].t, m = t.media || {}, txt = $('wtxt').value.trim(), btn = $('wsend');
-  if (txt.length < 10 || !wChecks(m, txt).every(c => c.ok)) return;
+  if (!txt) return;
   btn.disabled = true; $('wtxt').disabled = true;
   $('wOut').innerHTML = '<p class="ki-wait" role="status">Dein Text wird korrigiert …</p>';
   const row = { homework_id: cur.hw.id, kind: 'text', slot: 'text', body: txt.slice(0, KI_ZEICHEN) };
@@ -1042,7 +1042,7 @@ document.addEventListener('input', e => {
   if (el.classList.contains('txt')) setAns(el.dataset.q, el.value);
   if (el.id === 'wtxt'){
     const m = cur.S[cur.i].t.media; $('wcheck').innerHTML = wList(m, el.value); $('wzahl').textContent = el.value.length + ' / ' + KI_ZEICHEN;
-    const b = $('wsend'); if (b) b.disabled = !wChecks(m, el.value).every(c => c.ok) || el.value.trim().length < 10;
+    const b = $('wsend'); if (b) b.disabled = !el.value.trim();
     try { localStorage.setItem(draftKey(), el.value); } catch(x){}
   }
 });
