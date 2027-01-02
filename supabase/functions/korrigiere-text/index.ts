@@ -31,25 +31,30 @@ const SCHEMA = {
   },
   required: ['ok', 'lob', 'fehler', 'korrigierter_text'],
 };
-let modell = Deno.env.get('GEMINI_MODELL') || 'gemini-2.5-flash';
+let modell = Deno.env.get('GEMINI_MODELL') || 'gemini-3.1-flash-lite';   // schnell und kostenlos (getestet Jan. 2027)
 
-async function sucheModell(key: string): Promise<string | null> {
-  // falls das Standardmodell nicht (mehr) existiert: neuestes stabiles „gemini-X-flash“ nehmen
-  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
-  if (!r.ok) return null;
-  const j = await r.json();
-  const namen = (j.models || []).filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map((m: any) => String(m.name).replace('models/', '')).filter((n: string) => /^gemini-\d+(\.\d+)?-flash$/.test(n));
-  namen.sort((a: string, b: string) => parseFloat(b.split('-')[1]) - parseFloat(a.split('-')[1]));
-  return namen[0] || null;
+// alle stabilen Flash-Modelle des Kontos (neueste zuerst), z. B. gemini-2.5-flash, gemini-2.5-flash-lite
+let modelle: string[] | null = null;
+async function flashModelle(key: string): Promise<string[]> {
+  if (modelle) return modelle;
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
+    const j = r.ok ? await r.json() : {};
+    const namen = (j.models || []).filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map((m: any) => String(m.name).replace('models/', '')).filter((n: string) => /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(n));
+    const v = (n: string) => parseFloat(n.split('-')[1]) - (n.endsWith('-lite') ? 0.01 : 0);
+    modelle = namen.sort((a: string, b: string) => v(b) - v(a));
+  } catch { modelle = []; }
+  return modelle!;
 }
 
 class Limit extends Error {}
-async function gemini(text: string, key: string, zweiterVersuch = false): Promise<any> {
-  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 25000);
+class Weiter extends Error {}   // dieses Modell geht gerade nicht → nächstes probieren
+async function geminiEinmal(text: string, key: string, m: string): Promise<any> {
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 20000);
   let r: Response;
   try {
-    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modell}:generateContent`, {
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
       method: 'POST', signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
@@ -58,12 +63,9 @@ async function gemini(text: string, key: string, zweiterVersuch = false): Promis
         generationConfig: { temperature: 0.2, responseMimeType: 'application/json', responseSchema: SCHEMA },
       }),
     });
-  } finally { clearTimeout(t); }
-  if (r.status === 404 && !zweiterVersuch){
-    const m = await sucheModell(key);
-    if (m && m !== modell){ modell = m; return gemini(text, key, true); }
-  }
+  } catch (e) { throw new Weiter('timeout'); } finally { clearTimeout(t); }
   if (r.status === 429) throw new Limit('429');
+  if ([404, 500, 502, 503, 504].includes(r.status)) throw new Weiter(m + ' ' + r.status);
   if (!r.ok) throw new Error('gemini ' + r.status + ' ' + (await r.text()).slice(0, 200));
   const j = await r.json();
   const roh = (j.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join('');
@@ -77,8 +79,18 @@ async function gemini(text: string, key: string, zweiterVersuch = false): Promis
       original: s(f.original, 300), korrektur: s(f.korrektur, 300),
       erklaerung_de: s(f.erklaerung_de, 300), erklaerung_darija: s(f.erklaerung_darija, 300) })) : [],
     korrigierter_text: ok ? s(a.korrigierter_text || text, 1500) : '',
-    anbieter: 'gemini', modell,
+    anbieter: 'gemini', modell: m,
   };
+}
+// Reihenfolge: eingestelltes Modell, kurz warten, nochmal; dann die anderen Flash-Modelle (höchstens 3 Versuche)
+async function gemini(text: string, key: string): Promise<any> {
+  const liste = [modell, modell, ...(await flashModelle(key)).filter(x => x !== modell)].slice(0, 3);
+  let letzter: unknown = null;
+  for (let i = 0; i < liste.length; i++){
+    try { return await geminiEinmal(text, key, liste[i]); }
+    catch (e) { if (!(e instanceof Weiter)) throw e; letzter = e; if (i === 0) await new Promise(r => setTimeout(r, 1500)); }
+  }
+  throw new Error('gemini: ' + String(letzter));
 }
 
 // ---------- LanguageTool (Ersatz) ----------
@@ -120,7 +132,27 @@ Deno.serve(async (req) => {
     const u = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/user`, { headers: { authorization: auth, apikey } });
     if (!u.ok) return antwort({ fehler: 'login' }, 401);
     const uid = (await u.json()).id as string;
-    const { submission_id } = await req.json().catch(() => ({}));
+    const body = await req.json().catch(() => ({}));
+    const { submission_id } = body;
+    // Diagnose nur für Lehrkräfte: welche Flash-Modelle antworten gerade?
+    if (body.diagnose){
+      const [p] = await sql`select role from public.profiles where id = ${uid}`;
+      if (!p || p.role !== 'teacher') return antwort({ fehler: 'nicht_erlaubt' }, 403);
+      const env = Deno.env.toObject();
+      const key = (Object.entries(env).find(([k]) => k.toUpperCase() === 'GEMINI_API_KEY') || [, ''])[1] as string;
+      if (body.modell && body.text){
+        const t0 = Date.now();
+        try { return antwort({ ms: 0, ...(await geminiEinmal(String(body.text).slice(0, 600), key, String(body.modell))), dauer: Date.now() - t0 }); }
+        catch (e) { return antwort({ e: String(e).slice(0, 200), dauer: Date.now() - t0 }); }
+      }
+      const liste = await flashModelle(key), out: any[] = [];
+      for (const m of liste){
+        const t0 = Date.now();
+        try { await geminiEinmal('Ich heisse Karim.', key, m); out.push({ m, ok: true, ms: Date.now() - t0 }); }
+        catch (e) { out.push({ m, ok: false, ms: Date.now() - t0, e: String(e).slice(0, 120) }); }
+      }
+      return antwort({ standard: modell, modelle: out });
+    }
     if (!submission_id) return antwort({ fehler: 'eingabe' }, 400);
 
     // 2) Text prüfen und einen der 3 Plätze reservieren (Sperre gegen Doppelklicks)
@@ -148,12 +180,14 @@ Deno.serve(async (req) => {
 
     // 3) KI fragen: Gemini, sonst LanguageTool
     const anbieter = (Deno.env.get('KI_ANBIETER') || 'gemini').toLowerCase();
-    const key = Deno.env.get('GEMINI_API_KEY') || '';
+    // Name des Secrets ohne Rücksicht auf Groß-/Kleinschreibung (z. B. „Gemini_api_key“)
+    const env = Deno.env.toObject();
+    const key = (Object.entries(env).find(([k]) => k.toUpperCase() === 'GEMINI_API_KEY') || [, ''])[1] as string;
     let ergebnis: any = null, grund = '';
     try {
       if (anbieter === 'gemini' && key) ergebnis = await gemini(text, key);
       else grund = anbieter === 'gemini' ? 'kein_schluessel' : 'eingestellt';
-    } catch (e) { grund = e instanceof Limit ? 'limit_429' : 'gemini_fehler'; console.error(String(e)); }
+    } catch (e) { grund = e instanceof Limit ? 'limit_429' : 'gemini_fehler: ' + String(e).slice(0, 160); console.error(String(e)); }
     if (!ergebnis){
       try { ergebnis = await languagetool(text); ergebnis.grund = grund; }
       catch (e) {

@@ -94,6 +94,6 @@ python3 tools/lektion.py HA2
 
 ## KI-Korrektur (Schreiben)
 - Edge Function `supabase/functions/korrigiere-text` (Deploy über die Management-API, `verify_jwt=false`, die Funktion prüft den Login selbst).
-- Secrets in Supabase: `GEMINI_API_KEY` (aus Google AI Studio, ohne Billing), `KI_ANBIETER` = `gemini` oder `languagetool`, optional `GEMINI_MODELL`.
+- Secrets in Supabase: `GEMINI_API_KEY` (aus Google AI Studio, ohne Billing; Groß-/Kleinschreibung egal), `KI_ANBIETER` = `gemini` oder `languagetool`, optional `GEMINI_MODELL` (Standard: gemini-3.1-flash-lite; bei Überlastung werden andere Flash-Modelle probiert). Diagnose für Lehrkräfte: `{"diagnose":true}`.
 - Ersatz ohne Schlüssel: LanguageTool (öffentliche API). Höchstens 3 Korrekturen pro Schüler und Aufgabe, Text höchstens 600 Zeichen.
 - Texte und KI-Antworten stehen in `submissions` (Spalte `ki`), die Lehrkraft-Ansicht zeigt sie.
