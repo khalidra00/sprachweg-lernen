@@ -894,7 +894,7 @@ async function wsend(){
   const t = cur.S[cur.i].t, m = t.media || {}, txt = $('wtxt').value.trim(), btn = $('wsend');
   if (txt.length < 10 || !wChecks(m, txt).every(c => c.ok)) return;
   btn.disabled = true; $('wtxt').disabled = true;
-  $('wOut').innerHTML = '<p class="ki-wait" role="status">Die KI liest deinen Text …</p>';
+  $('wOut').innerHTML = '<p class="ki-wait" role="status">Dein Text wird korrigiert …</p>';
   const row = { homework_id: cur.hw.id, kind: 'text', slot: 'text', body: txt.slice(0, KI_ZEICHEN) };
   const ins = await sb.from('submissions').insert(row).select('id').single();
   if (ins.error){ btn.disabled = false; $('wtxt').disabled = false; $('wOut').innerHTML = '<p class="msg bad">Dein Text ist nicht gespeichert. Bitte nochmal versuchen. / ما تحفظش، عاود جرّب.</p>'; return; }
